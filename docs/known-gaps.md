@@ -46,33 +46,6 @@ is fully proven, so the unverified surface is one integration, not the feature.
 
 ## Carried from scope decisions
 
-### The browser cannot reach the API from the admin page
-
-`NEXT_PUBLIC_*` variables are compiled into the JavaScript bundle at
-`docker build` time, so no ConfigMap can set them at runtime. Server components
-read `process.env` on the server and work correctly; the `use client` admin
-upload page falls back to `http://localhost:3001/api` and fails in-cluster.
-
-*Why accepted:* the fix lives in `car-website-frontend`, which is outside the
-agreed scope for this pass. The Ingress `/api` route is still added — it is
-correct and required — so this is one app-repo commit from working.
-
-*Fix:* split server and client API base in `lib/api.ts`, and pass the public base
-as a Docker build argument.
-
-### Containers run as root
-
-Both Dockerfiles omit a `USER` directive and ship devDependencies into the
-runtime image.
-
-*Why accepted:* same scope boundary. Phase 4 attempts `runAsNonRoot` via podSpec
-`runAsUser: 1000` (the `node` user in `node:20-alpine`) and verifies it in kind.
-If `next start` needs write access to `.next/cache`, it is documented rather than
-forced.
-
-*Fix:* non-root `USER`, Next.js `output: 'standalone'`, and a runtime stage
-without devDependencies.
-
 ### Metric history does not survive a cluster rebuild
 
 Prometheus stores metrics on a 20Gi PVC with 15-day retention. Rebuild the
@@ -96,6 +69,21 @@ testing a single pod and finding the latency knee, then recorded in
 A copied threshold is a guess wearing a uniform, so they stay blank until
 measured.
 
+### Interface endpoints use AWS's default policy
+
+The S3 gateway endpoint is locked to this account's buckets. The 14 interface
+endpoints in prod are not — anything in the VPC can call any account's STS, ECR
+or KMS through them.
+
+*Why accepted:* the obvious condition, `aws:PrincipalAccount`, is absent on
+`sts:AssumeRoleWithWebIdentity` (unauthenticated by design, and what IRSA runs
+on), and `ecr:GetAuthorizationToken` carries no resource account. A blanket
+policy breaks pod identity and image pulls. Per-service policies need a live
+cluster to prove.
+
+*Fix:* write one policy per service and test it on the first prod apply,
+starting with `kms` and `secretsmanager`, where the data is.
+
 ### `max_connections` is assumed, not read
 
 `maxReplicaCount` is capped by the database connection pool. The calculation uses
@@ -103,20 +91,6 @@ measured.
 from the live parameter group.
 
 *Fix:* confirm on first apply and correct the ADR if it differs.
-
-### Encryption uses AWS-managed keys, not customer-managed
-
-SSM parameters, ECR repositories and Secrets Manager entries encrypt with
-AWS-managed keys (`aws/ssm`, `aws/ecr`, `aws/secretsmanager`) rather than
-customer-managed KMS keys. checkov flags this as `CKV_AWS_337` and `CKV_AWS_136`.
-
-*Why accepted for now:* a CMK gives you rotation policy, key policy and CloudTrail
-attribution on key use — all worth having. But it belongs in one coherent change:
-a per-environment KMS module consumed by SSM, ECR, RDS and S3 together. Doing it
-piecemeal in `live/dev/us-east-1`, which Phase 3 restructures wholesale, would be
-throwaway work.
-
-*Fix:* Phase 3, `modules/kms/`. Cost is roughly $1/month per key.
 
 ### S3 access logging is not enabled
 
@@ -132,8 +106,4 @@ compliance requirement appears.
 
 ## Not yet built
 
-- `prod/us-east-1` and `prod/us-west-2` roots — Phase 3
-- `docs/dr/strategy.md` and the first game day — Phase 3
-- `docs/getting-started.md` — Phase 3
-- `docs/infra-aws-architecture.md` describes a superseded single-cluster,
-  multi-namespace design and contradicts the current direction. Phase 3 rewrites it.
+- The first DR game day. `docs/dr/strategy.md` exists; it has never been run.

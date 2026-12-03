@@ -47,3 +47,9 @@ variable "enable_key_rotation" {
   type        = bool
   default     = true
 }
+
+variable "allow_cloudfront_decrypt" {
+  description = "Let CloudFront (via Origin Access Control) decrypt objects in buckets encrypted with this key. Required to serve SSE-KMS objects through a CDN. Decrypt only — CloudFront never writes."
+  type        = bool
+  default     = false
+}

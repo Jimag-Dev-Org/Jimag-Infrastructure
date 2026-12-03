@@ -86,3 +86,27 @@ variable "alarm_email" {
   type        = string
   default     = null
 }
+
+variable "enable_nat_gateway" {
+  description = "Create NAT gateways. false for a standby region running no compute; failover sets it true."
+  type        = bool
+  default     = true
+}
+
+variable "interface_endpoints" {
+  description = "AWS services reached privately through interface endpoints, e.g. [\"sts\", \"ecr.api\"]. ~$7.30/month per AZ each."
+  type        = list(string)
+  default     = []
+}
+
+variable "restrict_s3_endpoint" {
+  description = "Limit the S3 gateway endpoint to this account's buckets. The exfiltration control."
+  type        = bool
+  default     = true
+}
+
+variable "s3_endpoint_external_bucket_arns" {
+  description = "Approved object ARNs outside this account readable through the S3 endpoint."
+  type        = list(string)
+  default     = []
+}

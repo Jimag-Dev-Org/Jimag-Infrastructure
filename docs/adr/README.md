@@ -11,6 +11,7 @@ accident.
 | [0002](0002-secrets-never-enter-state.md) | Secrets never enter Terraform state | accepted | 2026-09-09 |
 | [0003](0003-module-strategy.md) | Write modules natively, except EKS | accepted | 2026-09-10 |
 | [0004](0004-plain-terraform-layered-roots.md) | Plain Terraform with layered roots, and when that stops being enough | accepted | 2026-09-11 |
+| [0005](0005-hybrid-egress.md) | Hybrid egress: endpoints for AWS, NAT for everything else | accepted | 2026-12-02 |
 
 ## Writing one
 

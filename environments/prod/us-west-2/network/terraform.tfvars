@@ -18,3 +18,11 @@ kms_deletion_window_in_days = 30
 enable_acm_certificate        = true
 certificate_domain_name       = "jimagcars.com"
 certificate_alternative_names = ["www.jimagcars.com"]
+
+# Pilot light: no compute runs here, so nothing needs to get out. That removes
+# three NAT gateways and their Elastic IPs (~$0.15/hour) paying for nothing.
+# FAILOVER: set enable_nat_gateway = true and copy interface_endpoints from
+# prod/us-east-1 BEFORE applying the platform layer, or nodes cannot pull
+# images or join the cluster. See docs/dr/strategy.md step 3.
+enable_nat_gateway  = false
+interface_endpoints = []

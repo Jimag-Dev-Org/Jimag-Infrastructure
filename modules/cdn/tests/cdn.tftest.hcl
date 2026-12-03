@@ -12,7 +12,6 @@ variables {
   name_prefix                 = "jimag-test"
   bucket_id                   = "jimag-test-car-images"
   bucket_regional_domain_name = "jimag-test-car-images.s3.us-east-1.amazonaws.com"
-  kms_key_arn                 = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
 }
 
 # OAC rather than the legacy OAI. OAI cannot sign SigV4, so it cannot read

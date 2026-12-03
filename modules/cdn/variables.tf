@@ -16,12 +16,6 @@ variable "bucket_regional_domain_name" {
   nullable    = false
 }
 
-variable "kms_key_arn" {
-  description = "CMK the bucket objects are encrypted with. CloudFront needs decrypt through S3."
-  type        = string
-  nullable    = false
-}
-
 variable "aliases" {
   description = "Custom domains, e.g. [\"images.jimagcars.com\"]. Requires certificate_arn."
   type        = list(string)

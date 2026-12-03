@@ -87,3 +87,32 @@ run "deletion_window_below_seven_days_is_rejected" {
 
   expect_failures = [var.deletion_window_in_days]
 }
+
+# CloudFront access is off unless asked for, and when on it can only decrypt,
+# only for distributions in this account.
+run "cloudfront_cannot_use_the_key_by_default" {
+  command = plan
+
+  assert {
+    condition     = !strcontains(data.aws_iam_policy_document.key.json, "cloudfront.amazonaws.com")
+    error_message = "CloudFront is granted key use without allow_cloudfront_decrypt."
+  }
+}
+
+run "cloudfront_decrypt_is_scoped_to_this_account" {
+  command = plan
+
+  variables {
+    allow_cloudfront_decrypt = true
+  }
+
+  assert {
+    condition     = strcontains(data.aws_iam_policy_document.key.json, "AllowCloudFrontOacDecrypt") && strcontains(data.aws_iam_policy_document.key.json, "aws:SourceAccount")
+    error_message = "The CloudFront statement is missing or not scoped to this account."
+  }
+
+  assert {
+    condition     = length(regexall("kms:Encrypt|kms:GenerateDataKey", one([for s in jsondecode(data.aws_iam_policy_document.key.json).Statement : jsonencode(s) if s.Sid == "AllowCloudFrontOacDecrypt"]))) == 0
+    error_message = "CloudFront can do more than decrypt."
+  }
+}

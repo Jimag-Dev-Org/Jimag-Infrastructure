@@ -16,3 +16,25 @@ kms_deletion_window_in_days = 30
 enable_acm_certificate        = true
 certificate_domain_name       = "jimagcars.com"
 certificate_alternative_names = ["www.jimagcars.com"]
+
+# Every AWS API the cluster calls, reached privately. NAT stays for the
+# third-party charts and images (GitHub Pages, quay.io), which no endpoint
+# covers. 14 endpoints x 3 AZs is ~$0.42/hour (~$307/month) — the price of
+# keeping AWS traffic off the internet path. Enterprises cut it by sharing one
+# set of endpoints across many VPCs from a central networking account.
+interface_endpoints = [
+  "sts",                  # IRSA: every pod's AWS identity starts here
+  "eks-auth",             # EKS Pod Identity
+  "eks",                  # Karpenter reads the cluster
+  "ecr.api",              # image pull auth; layers come via the S3 gateway
+  "ecr.dkr",              # image manifests
+  "ec2",                  # Karpenter launches nodes; the VPC CNI attaches ENIs
+  "sqs",                  # Karpenter spot-interruption queue
+  "elasticloadbalancing", # AWS Load Balancer Controller
+  "kms",                  # decrypting anything under the platform key
+  "secretsmanager",       # External Secrets: the database credential
+  "ssm",                  # parameters, and Session Manager instead of SSH
+  "ssmmessages",          # Session Manager shell channel
+  "ec2messages",          # Session Manager agent channel
+  "logs",                 # Fluent Bit shipping container logs
+]

@@ -126,4 +126,40 @@ data "aws_iam_policy_document" "key" {
       }
     }
   }
+
+  # CloudFront reading SSE-KMS objects through Origin Access Control calls KMS
+  # as its own service principal, which the ViaService statement above does
+  # not cover. Without this, every image request returns 403 even though the
+  # bucket policy allows the distribution — the bucket says yes, the key says no.
+  #
+  # Scoped to distributions in this account rather than one distribution ARN:
+  # the key is created in the network layer, long before any distribution
+  # exists, and pinning an ARN here would make the key depend on the CDN. The
+  # bucket policy is what pins the single distribution; the two together are
+  # the control.
+  dynamic "statement" {
+    for_each = var.allow_cloudfront_decrypt ? [1] : []
+    content {
+      sid    = "AllowCloudFrontOacDecrypt"
+      effect = "Allow"
+      principals {
+        type        = "Service"
+        identifiers = ["cloudfront.amazonaws.com"]
+      }
+      actions   = ["kms:Decrypt"]
+      resources = ["*"]
+
+      condition {
+        test     = "StringEquals"
+        variable = "aws:SourceAccount"
+        values   = [data.aws_caller_identity.current.account_id]
+      }
+
+      condition {
+        test     = "ArnLike"
+        variable = "aws:SourceArn"
+        values   = ["arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"]
+      }
+    }
+  }
 }

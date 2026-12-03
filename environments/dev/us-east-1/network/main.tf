@@ -26,6 +26,10 @@ module "kms" {
 
   administrator_arns      = [data.aws_ssm_parameter.ci_apply_role_arn.value]
   deletion_window_in_days = var.kms_deletion_window_in_days
+
+  # The images bucket is SSE-KMS and served through CloudFront OAC, which needs
+  # its own decrypt grant on the key. See modules/kms.
+  allow_cloudfront_decrypt = true
 }
 
 module "network" {
@@ -37,6 +41,11 @@ module "network" {
   vpc_cidr           = var.vpc_cidr
   az_count           = var.az_count
   single_nat_gateway = var.single_nat_gateway
+  enable_nat_gateway = var.enable_nat_gateway
+
+  interface_endpoints              = var.interface_endpoints
+  restrict_s3_endpoint             = var.restrict_s3_endpoint
+  s3_endpoint_external_bucket_arns = var.s3_endpoint_external_bucket_arns
 
   enable_flow_logs        = var.enable_flow_logs
   flow_log_retention_days = var.flow_log_retention_days

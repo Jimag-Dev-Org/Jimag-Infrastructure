@@ -108,10 +108,16 @@ aws rds promote-read-replica \
 
 Wait for status `available`. Typically 2–5 minutes.
 
-**3. Stand up DR compute.** Raise the node group from zero and apply:
+**3. Stand up DR compute.** The standby VPC has no NAT and no interface
+endpoints, so open egress first — without it nodes can't pull images or join the
+cluster. In `network/terraform.tfvars` set `enable_nat_gateway = true` and copy
+`interface_endpoints` from `prod/us-east-1`. Then raise the node group from zero:
 
 ```bash
-cd environments/prod/us-west-2/platform
+cd environments/prod/us-west-2/network && terraform apply   # ~3 min for NAT
+
+cd ../platform
+# node_min_size = 3, node_desired_size = 3
 # node_min_size = 3, node_desired_size = 3
 terraform apply
 

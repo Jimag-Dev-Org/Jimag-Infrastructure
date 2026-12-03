@@ -551,3 +551,36 @@ CloudFront statement is merged into the existing document via
 is hardened. It is finished when every consumer of that resource has been
 re-tested. "Blocked public access" and "images still load" are two separate
 claims.
+
+### OAC fixed the bucket policy, then the key said no
+
+With OAC in place, images would still have returned 403. The bucket policy
+allowed the distribution, but the objects are SSE-KMS and the key policy only
+let S3 use the key on behalf of principals in this account (`kms:ViaService`).
+CloudFront calls KMS as its own service principal, which that statement doesn't
+cover. Bucket says yes, key says no — and the error doesn't tell you which one.
+
+Fix: a `kms:Decrypt`-only statement for `cloudfront.amazonaws.com`, behind
+`allow_cloudfront_decrypt`, scoped by `aws:SourceAccount` and a
+`distribution/*` ARN pattern. Not one distribution ARN: the key is created in
+the network layer, long before the CDN exists, and pinning it would make the key
+depend on the CDN. The bucket policy pins the distribution; the two together are
+the control. The CDN module's unused `kms_key_arn` input went with it.
+
+## Networking
+
+### Locking the S3 endpoint down nearly broke every image pull
+
+An S3 gateway endpoint with no policy lets a compromised pod copy the database
+dump to an attacker's bucket, and it looks like normal S3 traffic. So the
+endpoint now allows only buckets where `aws:ResourceAccount` is this account.
+
+The catch: ECR stores image layers in an AWS-owned bucket
+(`prod-<region>-starport-layer-bucket`). Block it and pulls fail with a layer
+download error that looks nothing like a policy denial. Same for the Amazon
+Linux package repos. Both are allowed explicitly, `s3:GetObject` only, and a
+test asserts the ECR bucket stays in the policy.
+
+The same idea doesn't work for interface endpoints. `aws:PrincipalAccount` is
+missing on `sts:AssumeRoleWithWebIdentity`, so a blanket policy breaks IRSA.
+Left at the default and recorded in known-gaps.

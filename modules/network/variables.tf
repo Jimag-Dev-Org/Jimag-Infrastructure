@@ -65,3 +65,48 @@ variable "kms_key_arn" {
   type        = string
   default     = null
 }
+
+variable "enable_nat_gateway" {
+  description = <<-EOT
+    Create NAT gateways and the private default route.
+
+    false is for a pilot-light standby region running no compute: no NAT
+    gateways, no Elastic IPs, no public IPv4 charges, and private subnets that
+    can reach only the VPC and its endpoints. Failover sets it back to true.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "interface_endpoints" {
+  description = <<-EOT
+    AWS services to reach through interface endpoints instead of NAT, as the
+    suffix after com.amazonaws.<region>., e.g. ["sts", "ecr.api"].
+
+    Each costs roughly $7.30/month per AZ. Empty means everything goes via NAT.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for s in var.interface_endpoints : can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*$", s))])
+    error_message = "interface_endpoints entries are service suffixes such as \"ecr.api\", not full service names."
+  }
+
+  validation {
+    condition     = !contains(var.interface_endpoints, "s3")
+    error_message = "S3 is always reached through the free gateway endpoint; an S3 interface endpoint would only add cost."
+  }
+}
+
+variable "restrict_s3_endpoint" {
+  description = "Limit the S3 gateway endpoint to this account's buckets plus AWS-owned ones ECR and Amazon Linux need. The exfiltration control — on by default."
+  type        = bool
+  default     = true
+}
+
+variable "s3_endpoint_external_bucket_arns" {
+  description = "Extra object ARNs (arn:aws:s3:::bucket/*) outside this account that workloads may read through the S3 endpoint. Each one is an approved exception — say why in tfvars."
+  type        = list(string)
+  default     = []
+}

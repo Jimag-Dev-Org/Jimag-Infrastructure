@@ -19,7 +19,6 @@ module "cdn" {
   name_prefix                 = var.name_prefix
   bucket_id                   = "${var.name_prefix}-car-images"
   bucket_regional_domain_name = "${var.name_prefix}-car-images.s3.${var.aws_region}.amazonaws.com"
-  kms_key_arn                 = local.kms_key_arn
 
   aliases         = ["images.jimagcars.com"]
   certificate_arn = local.us_east_1_certificate_arn
@@ -33,7 +32,7 @@ module "data" {
 
 ## Inputs
 
-Required: `name_prefix`, `bucket_id`, `bucket_regional_domain_name`, `kms_key_arn`.
+Required: `name_prefix`, `bucket_id`, `bucket_regional_domain_name`. The bucket's KMS key must set `allow_cloudfront_decrypt = true` (modules/kms) or every object returns 403.
 
 | Name | Default |
 |---|---|

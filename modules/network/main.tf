@@ -24,8 +24,9 @@ locals {
   public_subnet_cidrs  = [for i in range(var.az_count) : cidrsubnet(var.vpc_cidr, 8, 192 + i)]
 
   # One NAT per AZ contains an AZ failure; sharing one makes that AZ a single
-  # point of failure for all egress.
-  nat_gateway_count = var.single_nat_gateway ? 1 : var.az_count
+  # point of failure for all egress. Zero is for a standby region that runs no
+  # compute — nothing needs to get out, so nothing is paid for.
+  nat_gateway_count = !var.enable_nat_gateway ? 0 : (var.single_nat_gateway ? 1 : var.az_count)
 }
 
 resource "aws_vpc" "this" {
@@ -176,7 +177,9 @@ resource "aws_route_table" "private" {
 }
 
 resource "aws_route" "private_nat" {
-  count = var.az_count
+  # No NAT, no default route: private subnets then reach only the VPC and its
+  # endpoints, which is exactly what a standby region should be able to do.
+  count = var.enable_nat_gateway ? var.az_count : 0
 
   route_table_id         = aws_route_table.private[count.index].id
   destination_cidr_block = "0.0.0.0/0"
@@ -197,19 +200,133 @@ resource "aws_route_table_association" "private" {
 # VPC endpoints
 # ---------------------------------------------------------------------------
 
-# Keeps S3 traffic off the NAT gateway, where it would be billed per GB.
+#
+# Endpoints are not about encryption — calls to AWS APIs are TLS either way.
+# They buy three things: AWS API traffic never takes the internet path, an
+# endpoint *policy* can constrain what may be reached through it, and a subnet
+# can lose its NAT route without losing AWS.
+#
+# They do NOT remove the need for NAT here: platform Helm charts and images
+# come from GitHub Pages, quay.io and other public registries. Closing that
+# path needs ECR pull-through caches plus a domain-allowlist firewall.
+
+data "aws_region" "current" {}
+
+data "aws_caller_identity" "current" {}
+
+locals {
+  region = data.aws_region.current.region
+
+  # Buckets outside this account that nodes legitimately read through the S3
+  # endpoint. Both are AWS-documented:
+  #   - ECR stores image layers in an AWS-owned bucket. Block it and every
+  #     image pull fails with a layer download error, not a policy error.
+  #   - Amazon Linux package repositories, for anything a node installs.
+  aws_owned_bucket_arns = [
+    "arn:aws:s3:::prod-${local.region}-starport-layer-bucket/*",
+    "arn:aws:s3:::al2023-repos-${local.region}-de612dc2/*",
+    "arn:aws:s3:::amazonlinux-2-repos-${local.region}/*",
+  ]
+}
+
+# The data-exfiltration control. Without a policy, a compromised pod can
+# `aws s3 cp` the database dump to a bucket the attacker owns, and it leaves
+# through this endpoint looking like ordinary S3 traffic. With it, only this
+# account's buckets (plus the AWS-owned ones above) are reachable.
+data "aws_iam_policy_document" "s3_endpoint" {
+  statement {
+    sid       = "OwnAccountBucketsOnly"
+    effect    = "Allow"
+    actions   = ["s3:*"]
+    resources = ["*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+
+  statement {
+    sid       = "AwsOwnedAndApprovedBuckets"
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
+    resources = concat(local.aws_owned_bucket_arns, var.s3_endpoint_external_bucket_arns)
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+  }
+}
+
+# Free, and keeps S3 traffic off the NAT gateway, where it is billed per GB.
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.this.id
-  service_name      = "com.amazonaws.${data.aws_region.current.region}.s3"
+  service_name      = "com.amazonaws.${local.region}.s3"
   vpc_endpoint_type = "Gateway"
   route_table_ids   = aws_route_table.private[*].id
+
+  # null leaves AWS's default full-access policy in place.
+  policy = var.restrict_s3_endpoint ? data.aws_iam_policy_document.s3_endpoint.json : null
 
   tags = {
     Name = "${var.name_prefix}-s3"
   }
 }
 
-data "aws_region" "current" {}
+# Interface endpoints are ENIs in each private subnet, reached over HTTPS. With
+# private DNS on, the normal service hostname (sts.us-east-1.amazonaws.com)
+# resolves to them, so no client configuration changes.
+resource "aws_security_group" "endpoints" {
+  count = length(var.interface_endpoints) > 0 ? 1 : 0
+
+  name        = "${var.name_prefix}-vpc-endpoints"
+  description = "HTTPS from inside the VPC to interface endpoints."
+  vpc_id      = aws_vpc.this.id
+
+  tags = {
+    Name = "${var.name_prefix}-vpc-endpoints"
+  }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "endpoints_https" {
+  count = length(var.interface_endpoints) > 0 ? 1 : 0
+
+  security_group_id = aws_security_group.endpoints[0].id
+  description       = "HTTPS from anything in the VPC."
+  cidr_ipv4         = aws_vpc.this.cidr_block
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+}
+
+# Interface endpoint policies are left at AWS's default on purpose. The obvious
+# perimeter condition, aws:PrincipalAccount, is absent on the one call IRSA
+# depends on — sts:AssumeRoleWithWebIdentity is unauthenticated by design — and
+# resource-less calls such as ecr:GetAuthorizationToken carry no
+# aws:ResourceAccount. A blanket policy would break pod identity and image
+# pulls. Per-service policies are possible, but only proven against a live
+# cluster. See docs/known-gaps.md.
+resource "aws_vpc_endpoint" "interface" {
+  for_each = toset(var.interface_endpoints)
+
+  vpc_id              = aws_vpc.this.id
+  service_name        = "com.amazonaws.${local.region}.${each.key}"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = aws_subnet.private[*].id
+  security_group_ids  = [aws_security_group.endpoints[0].id]
+  private_dns_enabled = true
+
+  tags = {
+    Name = "${var.name_prefix}-${replace(each.key, ".", "-")}"
+  }
+}
 
 # ---------------------------------------------------------------------------
 # Flow logs

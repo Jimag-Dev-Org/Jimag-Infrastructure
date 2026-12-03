@@ -20,6 +20,11 @@ override_data {
   values = { region = "us-east-1" }
 }
 
+override_data {
+  target = data.aws_caller_identity.current
+  values = { account_id = "111122223333" }
+}
+
 variables {
   name_prefix  = "jimag-test"
   cluster_name = "jimag-test-eks"
@@ -143,4 +148,94 @@ run "a_vpc_cidr_too_small_for_eks_is_rejected" {
   }
 
   expect_failures = [var.vpc_cidr]
+}
+
+# A pilot-light standby runs no compute, so it must cost nothing in egress:
+# no NAT gateways, no Elastic IPs, and no default route out.
+run "standby_region_has_no_egress" {
+  command = plan
+
+  variables {
+    enable_nat_gateway = false
+  }
+
+  assert {
+    condition     = length(aws_nat_gateway.this) == 0 && length(aws_eip.nat) == 0
+    error_message = "enable_nat_gateway = false still creates NAT gateways or Elastic IPs."
+  }
+
+  assert {
+    condition     = length(aws_route.private_nat) == 0
+    error_message = "Private subnets still have a default route with NAT disabled."
+  }
+
+  # The S3 gateway endpoint is free and must survive, or a failover starts
+  # with no path to S3 at all.
+  assert {
+    condition     = aws_vpc_endpoint.s3.vpc_endpoint_type == "Gateway"
+    error_message = "The S3 gateway endpoint disappeared with NAT."
+  }
+}
+
+# The exfiltration control is a security default, not an opt-in.
+run "s3_endpoint_is_locked_to_this_account_by_default" {
+  command = plan
+
+  assert {
+    condition     = strcontains(aws_vpc_endpoint.s3.policy, "aws:ResourceAccount") && strcontains(aws_vpc_endpoint.s3.policy, "111122223333")
+    error_message = "The S3 endpoint policy does not restrict access to this account's buckets."
+  }
+
+  # Without the ECR layer bucket every image pull fails.
+  assert {
+    condition     = strcontains(aws_vpc_endpoint.s3.policy, "prod-us-east-1-starport-layer-bucket")
+    error_message = "The S3 endpoint policy blocks ECR image layers."
+  }
+}
+
+run "interface_endpoints_are_private_and_https_only" {
+  command = plan
+
+  variables {
+    interface_endpoints = ["sts", "ecr.api"]
+  }
+
+  assert {
+    condition     = length(aws_vpc_endpoint.interface) == 2
+    error_message = "Expected one interface endpoint per listed service."
+  }
+
+  assert {
+    condition     = alltrue([for e in aws_vpc_endpoint.interface : e.private_dns_enabled])
+    error_message = "Private DNS is off; clients would still resolve the public endpoint."
+  }
+
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.endpoints_https[0].from_port == 443 && aws_vpc_security_group_ingress_rule.endpoints_https[0].to_port == 443
+    error_message = "The endpoint security group allows more than HTTPS."
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.interface["ecr.api"].service_name == "com.amazonaws.us-east-1.ecr.api"
+    error_message = "Service names are not built from the region."
+  }
+}
+
+run "no_endpoint_security_group_without_endpoints" {
+  command = plan
+
+  assert {
+    condition     = length(aws_security_group.endpoints) == 0
+    error_message = "An endpoint security group exists with no endpoints to attach it to."
+  }
+}
+
+run "an_s3_interface_endpoint_is_rejected" {
+  command = plan
+
+  variables {
+    interface_endpoints = ["s3"]
+  }
+
+  expect_failures = [var.interface_endpoints]
 }
