@@ -1,124 +1,174 @@
-name: Terraform Dev (us-east-1)
+name: terraform
+
+# Two identities, never one:
+#   check + plan  -> jimag-gha-tf-plan   (read-only, safe from a pull request)
+#   apply         -> jimag-gha-tf-apply  (scoped write, Environment-gated)
+#
+# Layers apply in order and pass values through SSM, so a layer cannot be
+# planned until the one before it has been applied. The plan job handles that
+# explicitly rather than failing confusingly.
 
 on:
   push:
-    branches:
-      - develop
-      - main
-    paths:
-      - 'live/**'
-      - 'terraform/modules/**'
-      - 'terraform/bootstrap/**'
+    branches: [main]
+    paths: ['bootstrap/**', 'modules/**', 'environments/**', '.github/workflows/terraform.yml', 'Makefile', '.tflint.hcl', '.terraform-version']
   pull_request:
-    branches:
-      - main
-    paths:
-      - 'live/**'
-      - 'terraform/modules/**'
-      - 'terraform/bootstrap/**'
+    branches: [main, develop]
+    paths: ['bootstrap/**', 'modules/**', 'environments/**', '.github/workflows/terraform.yml', 'Makefile', '.tflint.hcl', '.terraform-version']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to apply"
+        required: true
+        default: dev
+        type: choice
+        options: [dev, prod-us-east-1, prod-us-west-2]
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
-  contents: read    # to checkout code
-  id-token: write      # needed for OIDC
-  pull-requests: write # optional, if you want to comment on PR later
+  contents: read
+  id-token: write
+  pull-requests: write
 
 env:
   TF_IN_AUTOMATION: "true"
+  STATE_BUCKET: jimag-terraform-state-dev
 
 jobs:
-  fmt-validate:
-    name: Terraform fmt & validate (dev)
+  # Runs without AWS credentials and costs nothing. Identical to `make check`
+  # locally, so CI cannot disagree with a developer's machine.
+  check:
+    name: check (no credentials)
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+      - id: tf
+        run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.9.5  
+          terraform_version: ${{ steps.tf.outputs.version }}
+          terraform_wrapper: false
 
-      - name: Terraform fmt (check)
-        run: terraform fmt -check -recursive
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.64.0
 
-      - name: Terraform validate
-        working-directory: live/dev/us-east-1
-        run: |
-          terraform init -backend=false
-          terraform validate
+      - run: pipx install checkov==3.3.11
+
+      # Providers are downloaded once and reused across seventeen roots.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.terraform.d/plugin-cache
+          key: tf-plugins-${{ hashFiles('**/.terraform.lock.hcl') }}
+          restore-keys: tf-plugins-
+
+      - run: make fmt
+      - run: make drift
+      - run: make validate
+      - run: make lint
+      - run: make scan
+      - run: make test
 
   plan:
-    name: Terraform plan (dev)
+    name: plan dev (read-only)
+    needs: [check]
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    needs: fmt-validate
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+      - id: tf
+        run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@v3
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          terraform_version: ${{ steps.tf.outputs.version }}
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
           aws-region: us-east-1
 
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: 1.9.5
+      # A layer reads the previous layer's SSM parameters, so it cannot be
+      # planned before that layer exists. Rather than fail with a confusing
+      # "parameter not found", skip layers with no state yet and say so.
+      - name: Plan each applied layer
+        run: |
+          set -o pipefail
+          for layer in network data platform identity gitops; do
+            key="environments/dev/us-east-1/$layer/terraform.tfstate"
+            if ! aws s3api head-object --bucket "$STATE_BUCKET" --key "$key" >/dev/null 2>&1; then
+              echo "::notice::$layer has no state yet — skipping plan (apply it first)"
+              continue
+            fi
+            echo "::group::plan $layer"
+            (
+              cd "environments/dev/us-east-1/$layer"
+              terraform init -input=false
+              terraform plan -input=false -lock-timeout=5m
+            )
+            echo "::endgroup::"
+          done
 
-      - name: Terraform init
-        working-directory: live/dev/us-east-1
-        run: terraform init -input=false
-
-      - name: Terraform plan
-        id: plan
-        working-directory: live/dev/us-east-1
-        env:
-          TF_VAR_argocd_gitops_pat: ${{ secrets.ARGO_GITOPS_PAT }}
-        run: terraform plan -input=false -out=tfplan-dev
-
-      - name: Upload plan artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: tfplan-dev
-          path: live/dev/us-east-1/tfplan-dev
-
-  apply-dev:
-    name: Terraform apply (dev)
+  apply:
+    name: apply (Environment-gated)
+    needs: [check]
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    needs: plan
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
+    # The OIDC subject becomes repo:<org>/<repo>:environment:<name>, which is
+    # what the apply role trusts. A required reviewer on the Environment
+    # therefore gates the AWS credential itself, not merely a UI step.
+    environment: ${{ github.event.inputs.environment || 'dev' }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Configure AWS credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+      - id: tf
+        run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@v3
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-east-1
+          terraform_version: ${{ steps.tf.outputs.version }}
+          terraform_wrapper: false
 
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+      - name: Resolve target
+        id: target
+        run: |
+          case "${{ github.event.inputs.environment || 'dev' }}" in
+            dev)             echo "path=environments/dev/us-east-1"      >> "$GITHUB_OUTPUT"
+                             echo "region=us-east-1"                     >> "$GITHUB_OUTPUT" ;;
+            prod-us-east-1)  echo "path=environments/prod/us-east-1"     >> "$GITHUB_OUTPUT"
+                             echo "region=us-east-1"                     >> "$GITHUB_OUTPUT" ;;
+            prod-us-west-2)  echo "path=environments/prod/us-west-2"     >> "$GITHUB_OUTPUT"
+                             echo "region=us-west-2"                     >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
-          terraform_version: 1.9.5
+          role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ steps.target.outputs.region }}
 
-      - name: Download plan artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: tfplan-dev
-          path: live/dev/us-east-1
-
-      - name: Terraform init
-        working-directory: live/dev/us-east-1
-        run: terraform init -input=false
-
-      - name: Terraform apply (dev)
-        working-directory: live/dev/us-east-1
-        env:
-          TF_VAR_argocd_gitops_pat: ${{ secrets.ARGO_GITOPS_PAT }}
-        run: terraform apply -input=false tfplan-dev
-        
+      # Plans are made here rather than carried from the plan job. A plan file
+      # contains decoded resource attributes, and passing one between jobs in a
+      # public repository means publishing it as a downloadable artifact.
+      #
+      # Order matters: each layer publishes what the next reads.
+      - name: Apply layers in order
+        run: |
+          set -o pipefail
+          for layer in network data platform identity gitops; do
+            echo "::group::apply $layer"
+            (
+              cd "${{ steps.target.outputs.path }}/$layer"
+              terraform init -input=false
+              terraform apply -input=false -auto-approve -lock-timeout=5m
+            )
+            echo "::endgroup::"
+          done

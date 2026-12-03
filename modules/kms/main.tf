@@ -1,0 +1,129 @@
+# Customer-managed key for one environment, shared by SSM, RDS, S3 and ECR.
+# Chosen over the AWS-managed keys for rotation control, a key policy we own,
+# and CloudTrail attribution on key use.
+
+resource "aws_kms_key" "this" {
+  description             = var.description
+  deletion_window_in_days = var.deletion_window_in_days
+  enable_key_rotation     = var.enable_key_rotation
+  policy                  = data.aws_iam_policy_document.key.json
+}
+
+resource "aws_kms_alias" "this" {
+  name          = "alias/${var.name}"
+  target_key_id = aws_kms_key.this.key_id
+}
+
+data "aws_caller_identity" "current" {}
+
+data "aws_iam_policy_document" "key" {
+  #checkov:skip=CKV_AWS_356:A KMS key policy is attached to one key and Resource "*" means that key and nothing else. There is no narrower form the API accepts.
+  #checkov:skip=CKV_AWS_111:The account-root statement is required -- KMS refuses to create a key whose policy denies everyone, and it is what allows IAM policies to grant access at all.
+  #checkov:skip=CKV_AWS_109:Key administration is granted to named principals only, and is separate from key use. Administrators cannot decrypt.
+  # Required. Without a root statement the key is unrecoverable, and AWS
+  # refuses to create one without it.
+  statement {
+    sid    = "EnableAccountRootPermissions"
+    effect = "Allow"
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"]
+    }
+    actions   = ["kms:*"]
+    resources = ["*"]
+  }
+
+  # Administration is separate from use: rotate and tag, but not decrypt.
+  dynamic "statement" {
+    for_each = length(var.administrator_arns) > 0 ? [1] : []
+    content {
+      sid    = "AllowKeyAdministration"
+      effect = "Allow"
+      principals {
+        type        = "AWS"
+        identifiers = var.administrator_arns
+      }
+      actions = [
+        "kms:Create*",
+        "kms:Describe*",
+        "kms:Enable*",
+        "kms:List*",
+        "kms:Put*",
+        "kms:Update*",
+        "kms:Revoke*",
+        "kms:Disable*",
+        "kms:Get*",
+        "kms:Delete*",
+        "kms:TagResource",
+        "kms:UntagResource",
+        "kms:ScheduleKeyDeletion",
+        "kms:CancelKeyDeletion",
+      ]
+      resources = ["*"]
+    }
+  }
+
+  # Key use is confined to calls arriving through the named services, so a
+  # principal holding kms:Decrypt cannot decrypt this ciphertext directly.
+  dynamic "statement" {
+    for_each = length(var.service_principals) > 0 ? [1] : []
+    content {
+      sid    = "AllowUseViaNamedServices"
+      effect = "Allow"
+      principals {
+        type        = "AWS"
+        identifiers = ["*"]
+      }
+      actions = [
+        "kms:Encrypt",
+        "kms:Decrypt",
+        "kms:ReEncrypt*",
+        "kms:GenerateDataKey*",
+        "kms:DescribeKey",
+      ]
+      resources = ["*"]
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = var.service_principals
+      }
+
+      # Restricts the wildcard principal to this account. ViaService alone
+      # would permit any account's call through those services.
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [data.aws_caller_identity.current.account_id]
+      }
+    }
+  }
+
+  # Services attaching a key to a durable resource need a grant that outlives
+  # the request.
+  dynamic "statement" {
+    for_each = length(var.service_principals) > 0 ? [1] : []
+    content {
+      sid    = "AllowGrantsForPersistentResources"
+      effect = "Allow"
+      principals {
+        type        = "AWS"
+        identifiers = ["*"]
+      }
+      actions   = ["kms:CreateGrant", "kms:ListGrants", "kms:RevokeGrant"]
+      resources = ["*"]
+
+      condition {
+        test     = "Bool"
+        variable = "kms:GrantIsForAWSResource"
+        values   = ["true"]
+      }
+
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [data.aws_caller_identity.current.account_id]
+      }
+    }
+  }
+}

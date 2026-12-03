@@ -8,6 +8,10 @@
 
 SHELL := /usr/bin/env bash
 CURDIR_ABS := $(shell pwd)
+
+# Seventeen roots downloading the same providers is why validate was slow.
+# A shared cache makes every root after the first nearly free.
+export TF_PLUGIN_CACHE_DIR := $(HOME)/.terraform.d/plugin-cache
 TF_VERSION := $(shell cat .terraform-version 2>/dev/null || echo "unpinned")
 
 # A root is any directory holding a backend.tf. Modules never declare one.
@@ -16,7 +20,7 @@ ROOTS := $(shell find . -name backend.tf -not -path '*/.terraform/*' -not -path 
 MODULES := $(shell find . -path '*modules/*' -name '*.tf' -not -path '*/.terraform/*' -not -path '*/.git/*' -exec dirname {} \; 2>/dev/null | sort -u)
 
 .DEFAULT_GOAL := help
-.PHONY: help tools check fmt fmt-fix validate lint scan test clean roots
+.PHONY: help tools check fmt fmt-fix validate lint scan test drift clean roots
 
 help:
 	@echo "Jimag-Infrastructure — Terraform $(TF_VERSION)"
@@ -28,6 +32,7 @@ help:
 	@echo "  make lint      tflint across the repo"
 	@echo "  make scan      checkov static analysis"
 	@echo "  make test      terraform test in every module with tests/"
+	@echo "  make drift     Assert environment roots have not diverged"
 	@echo "  make roots     List discovered roots and modules"
 	@echo "  make tools     Verify required tooling is installed"
 	@echo ""
@@ -53,7 +58,7 @@ roots:
 	@echo "Roots:"; for r in $(ROOTS); do echo "  $$r"; done
 	@echo "Modules:"; for m in $(MODULES); do echo "  $$m"; done
 
-check: fmt validate lint scan test
+check: fmt drift validate lint scan test
 	@echo ""
 	@echo "=========================================="
 	@echo " make check PASSED"
@@ -115,6 +120,32 @@ test:
 	  fi; \
 	done; \
 	if [ $$found -eq 0 ]; then echo "  WARN    no .tftest.hcl files found yet"; fi; \
+	exit $$rc
+
+# Environment roots are intentionally identical per layer -- only backend.tf and
+# terraform.tfvars differ. See docs/adr/0004-plain-terraform-layered-roots.md.
+#
+# This turns that duplication from a silent risk into an enforced invariant: edit
+# dev's network root without editing prod's and this fails.
+drift:
+	@echo "==> environment root drift"
+	@rc=0; \
+	envs=$$(find environments -mindepth 2 -maxdepth 2 -type d -not -path '*global*' | sort); \
+	first=$$(echo "$$envs" | head -1); \
+	layers=$$(ls "$$first" 2>/dev/null); \
+	for layer in $$layers; do \
+	  layer_ok=1; \
+	  for f in main.tf variables.tf outputs.tf versions.tf providers.tf; do \
+	    ref="$$first/$$layer/$$f"; \
+	    [ -f "$$ref" ] || continue; \
+	    for env in $$envs; do \
+	      cmp -s "$$ref" "$$env/$$layer/$$f" || { \
+	        printf "  DRIFT   %s\n          differs from %s\n" "$$env/$$layer/$$f" "$$ref"; \
+	        layer_ok=0; rc=1; }; \
+	    done; \
+	  done; \
+	  [ $$layer_ok -eq 1 ] && printf "  ok      %s (identical across %s environments)\n" "$$layer" "$$(echo "$$envs" | wc -l | tr -d ' ')"; \
+	done; \
 	exit $$rc
 
 clean:

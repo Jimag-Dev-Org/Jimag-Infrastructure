@@ -1,0 +1,553 @@
+# Engineering notes
+
+Problems hit while building this, what caused them, and why they were fixed the
+way they were. Kept as they happen rather than reconstructed afterwards.
+
+---
+
+## Terraform
+
+### `terraform init` failed before it reached `validate`
+
+```
+Failed to decode current backend config
+  unsupported attribute "assume_role_duration_seconds"
+```
+
+The gitignored `.terraform/terraform.tfstate` caches the backend configuration
+from the last real `init`. This one was written in January by an older Terraform
+using a backend schema 1.15 no longer accepts. `-reconfigure` does not help,
+because `-backend=false` short-circuits backend init before the flag applies.
+
+**Fix:** the `validate` target deletes that one file and keeps the module and
+provider cache. Remote state is untouched.
+
+**Why that way:** a gate that only passes on a machine with the right stale cache
+is worthless. The same trap hits CI the day it moves off Terraform 1.9.5.
+
+### IAM policy documents showed `(known after apply)`
+
+Policy documents that referenced `aws_iam_role.x.arn` or `aws_s3_bucket.y.arn`
+could not be rendered at plan time, so tests could not assert on them and
+`terraform plan` showed the entire policy JSON as `(known after apply)`.
+
+**Fix:** derive the ARNs in `locals` from the account ID and the fixed resource
+name, rather than reading them back off the resource.
+
+**Why that way:** the test was the trigger, but the real benefit is that a pull
+request now shows the actual IAM diff. `(known after apply)` on a policy document
+is the difference between a reviewable IAM change and an unreviewable one.
+
+### `expect_failures` reported "was expected to report an error but did not"
+
+`nullable = false` with no default does not register the variable as a checkable
+object, so `expect_failures = [var.x]` never fires.
+
+**Fix:** add a real `validation` block.
+
+**Why that way:** the validation turned out more valuable than the test. The KMS
+one catches passing a key *ID* where an ARN is required — which ECR accepts and
+then fails on at apply with an unhelpful message.
+
+### `for` expression over a policy `Action` failed on type
+
+```
+The true and false result expressions must have consistent types.
+The 'true' value is list of string, but the 'false' value is tuple.
+```
+
+`jsondecode` returns a bare string when a policy statement has one action and a
+list when it has several. `can(tolist(x)) ? tolist(x) : [x]` produces
+inconsistent types.
+
+**Fix:** `flatten([x])`, which handles both.
+
+---
+
+## Terraform testing
+
+### `mock_provider` made the tests assert on fixtures
+
+With `mock_provider "aws" {}`, `aws_iam_policy_document` is stubbed like any
+other data source and returns a mocked `json` attribute:
+
+```
+"assume_role_policy" contains an invalid JSON policy: not a JSON object
+```
+
+`aws_iam_policy_document` is computed client-side and needs no credentials at
+all, so mocking it is pure loss — the tests would have been validating a fixture.
+
+**Fix:** a real `aws` provider with dummy static credentials and
+`skip_credentials_validation`, `skip_requesting_account_id`,
+`skip_metadata_api_check`, plus `override_data` for the two data sources that
+genuinely call AWS (`aws_caller_identity`, `aws_iam_openid_connect_provider`).
+
+**Why that way:** the assertions then run against the real rendered policy JSON,
+which is the only version worth asserting on.
+
+### …but the EKS module then failed on generated values
+
+The community EKS module calls `aws_caller_identity` internally and validates the
+result:
+
+```
+"arn" (p9zlcs4x) is an invalid ARN: arn: invalid prefix
+```
+
+**Fix:** `override_module` to stub `module.eks` entirely, and assert instead on
+what this repository owns — the inputs passed in and the SSM parameters published
+out.
+
+**Why that way:** unit-testing a wrapper should not re-test the module it wraps.
+The EKS module has its own suite.
+
+So the two techniques coexist deliberately: real-provider-with-dummy-credentials
+where there is rendered policy to assert on, `mock_provider` + `override_module`
+where there is not.
+
+### Computed attributes cannot be asserted at plan time
+
+Three separate instances:
+
+| Attribute | Why it is unknown |
+|---|---|
+| RDS `db_name`, `username` on a replica | RDS populates them from the source instance |
+| ACM `domain_validation_options` | Issued by ACM after the request |
+| Any `arn` on a resource being created | Assigned by AWS |
+
+**Fix:** assert on the local or variable that drives the behaviour, not on the
+computed output. For the replica that means `local.is_replica == true` rather
+than `db_name == null`.
+
+**Why that way:** the test should express intent. Where nothing meaningful is
+assertable — the ACM validation records are a `for_each` over a computed value —
+the honest move was to assert what is knowable and note in a comment that the
+wiring is covered by the apply, rather than write a test that looks like coverage
+and is not.
+
+---
+
+## AWS behaviour
+
+### ACM folds the primary domain into the SAN list
+
+Asserting `length(subject_alternative_names) == length(var.subject_alternative_names)`
+fails: ACM adds `domain_name` to the SAN list itself.
+
+**Fix:** assert containment of each requested name instead of equality of counts.
+
+### RDS names its managed secret unpredictably
+
+`manage_master_user_password = true` is what keeps the password out of Terraform
+state, but RDS names the resulting secret `rds!db-<resource-id>`. That cannot be
+written into a static GitOps manifest.
+
+**Fix:** the `ExternalSecret` locates it by the `aws:rds:primaryDBInstanceArn`
+tag, which RDS sets and which *is* predictable, since the instance identifier is
+`jimag-<env>-inventory-db`.
+
+**Why that way:** the alternative — having Terraform read the secret and write it
+somewhere predictable — is exactly the anti-pattern that put the password in
+state to begin with.
+
+### A read replica rejects what it inherits
+
+A cross-region read replica inherits engine, credentials and database name from
+its source. Setting `db_name` or `username` alongside `replicate_source_db` is
+not redundant, it is rejected.
+
+**Fix:** one `aws_db_instance` resource with those attributes made conditional on
+`local.is_replica`.
+
+**Why that way:** the same resource address in both modes means dev, prod and DR
+keep calling identical roots, and only `terraform.tfvars` differs — which the
+`make drift` check enforces.
+
+---
+
+## Security scanning
+
+### Fixing one checkov finding activated a stricter one
+
+Adding SSM parameters raised four `CKV2_AWS_34` findings (parameter not
+encrypted). Switching them to `SecureString` cleared those and immediately raised
+four `CKV_AWS_337` (not using a customer-managed key). The failure count was
+unchanged at 14.
+
+**Decision:** accept the new finding for the moment and record it in
+`known-gaps.md`, because SSM, ECR and RDS all need CMKs and that belongs in one
+coherent `modules/kms` change rather than piecemeal in a directory being
+restructured anyway.
+
+**Worth noting:** the count stayed the same while the posture genuinely improved.
+Treating the number as the goal would have hidden that.
+
+---
+
+## Kubernetes and GitOps
+
+### A duplicate YAML key silently discarded configuration
+
+`values-argocd-dev.yaml` declared `server:` twice. The second occurrence won, so
+`service.type: LoadBalancer` from the first was discarded with no error and no
+warning.
+
+**Fix:** generate the values with `yamlencode` from HCL, where a duplicate key
+cannot be expressed.
+
+### The cluster accepted manifests the API schema rejects
+
+`kubeconform` found two defects the running cluster had not complained about:
+
+```
+Deployment frontend is invalid: at '/spec/template/spec/containers/0':
+  additional properties 'httpGet', 'periodSeconds', 'failureThreshold',
+  'timeoutSeconds' not allowed
+
+Job inventory-db-seed is invalid: at '/metadata':
+  additional properties 'metadata' not allowed
+```
+
+ArgoCD's client-side apply silently prunes unknown fields. The frontend had been
+running with **no liveness probe at all** — a null `livenessProbe:` key with its
+fields one indent level too shallow.
+
+**Why it matters:** "it deployed successfully" is not the same as "the manifest is
+correct". Schema validation belongs in CI, not in the cluster's tolerance.
+
+### ArgoCD cannot enable its own ServiceMonitors at bootstrap
+
+The `ServiceMonitor` CRD ships with kube-prometheus-stack, which ArgoCD itself
+installs. Enabling `serviceMonitor.enabled` in the bootstrap values fails because
+the CRD does not exist yet.
+
+**Fix:** metrics endpoints on, ServiceMonitors off at bootstrap; the GitOps repo
+enables them once the operator is running. A test asserts it.
+
+### `kubernetes_manifest` needs the CRD at *plan* time
+
+The root ArgoCD Application was a `kubernetes_manifest`, which requires the
+`Application` CRD to exist when the plan is generated — impossible on a clean
+build, since the plan is what installs it. This is the real reason the previous
+design carried an `enable_argo_bootstrap` toggle and needed two applies.
+
+**Fix:** deliver the root Application through the `argocd-apps` Helm chart
+instead. The toggle is gone.
+
+---
+
+## Structure
+
+### The drift guard immediately conflicted with a real requirement
+
+`make drift` asserts every environment's layer roots are byte-identical. The very
+next task — DR needing a read replica where primary needs a standalone instance —
+looked like it required a different root for DR.
+
+**Fix:** a `source_db_instance_arn` variable on the `data` module rather than a
+divergent root.
+
+**Why that way:** this is the rule working as intended. "If a difference cannot be
+expressed as a variable, add a variable to the module" — the guard forced the
+better design instead of allowing a quiet fork.
+
+### `make validate` became too slow to run before a commit
+
+Seventeen roots each running `terraform init` and downloading the same providers
+took roughly ten minutes.
+
+**Fix:** `TF_PLUGIN_CACHE_DIR`, so every root after the first reuses the download.
+
+### checkov skips were silently ignored
+
+Adding `# checkov:skip=...` comments above each resource had no effect —
+`Skipped checks: 0`. Two rules, neither obvious:
+
+1. The comment must sit **inside** the block body, not above it.
+2. checkov flags the object that *contains* the policy, which for IAM is the
+   `data "aws_iam_policy_document"`, not the `aws_iam_role_policy` resource that
+   consumes its output.
+
+**Fix:** move every skip inside the block, and onto the data source where the
+finding names one.
+
+**Worth noting:** a suppression that silently does nothing is worse than no
+suppression, because the scan still fails and the comment makes it look handled.
+The only way to know it worked is the `Skipped checks:` count, so that number is
+worth reading rather than just the failure count.
+
+### Where the skips ended up, and why
+
+39 skipped, and each one is a sentence that can be argued with:
+
+| Rule | Object | Reason |
+|---|---|---|
+| `CKV_AWS_356/111/109` | KMS key policy | A key policy is attached to one key; `Resource "*"` means that key. No narrower form exists. |
+| `CKV_AWS_356/111/109` | ALB controller policy | `Describe*` runs before any ARN exists. Mutating statements are region-confined. |
+| `CKV_AWS_356` | External Secrets policy | `ListSecrets` takes no ARN and returns metadata only. |
+| `CKV_AWS_157/293` | RDS | Both are variables, `true` by default and in production. Dev sets them false. |
+| `CKV2_AWS_62`, `CKV_AWS_18` | Images bucket | No event consumer exists; access logging needs a second bucket and CloudTrail data events serve the same purpose. |
+| `CKV_TF_1` | EKS module | Registry modules pin by version and lockfile; commit hashes apply to Git sources. |
+| `CKV_AWS_338` | Flow logs | Retention is per-environment; a one-year floor is a compliance default this platform has no requirement for. |
+| `CKV2_AWS_34` | Bootstrap and global parameters | IAM ARNs, a hosted zone ID and a domain name are identifiers, not credentials — and no CMK exists at those scopes. |
+
+What was **fixed** rather than skipped: SSM parameters switched to `SecureString`
+with the environment CMK, the VPC flow log group encrypted, and RDS enhanced
+monitoring enabled with its service role.
+
+The test is whether the reason would survive review. "Not needed for dev" would
+not. "A key policy is attached to one key, so `Resource "*"` means that key" is a
+fact someone can check.
+
+### A layered environment cannot be planned from scratch
+
+CI ran `terraform plan` across all five layers of a fresh environment and failed
+on `data` with a parameter-not-found error. The cause is the layering itself:
+`data` reads `/jimag-dev/kms/key-arn`, which `network` publishes at apply time.
+Until `network` has been applied, that parameter does not exist, so `data` cannot
+even be planned.
+
+This is inherent to layered roots with SSM plumbing, not a bug. Remote state
+would behave the same way.
+
+**Fix:** the plan job checks whether a layer has a state object in S3 and emits
+`::notice::<layer> has no state yet — skipping plan` instead of failing.
+
+**Why that way:** the alternative — failing the whole pipeline — makes a first
+apply impossible through CI, and swallowing the error would hide genuine
+failures. Reporting "not yet applied" distinguishes the two.
+
+**Trade-off accepted:** a pull request that changes an unapplied layer gets no
+plan output for it. At three environments that is visible and rare; it is one of
+the costs listed in ADR 0004.
+
+### A templated ApplicationSet cannot be schema-validated
+
+Platform add-ons were first written as one ApplicationSet per environment with a
+Go-templated `{{- range .params }}` block. `kubeconform` rejected the file:
+
+```
+error converting YAML to JSON: yaml: line 123: did not find expected node content
+```
+
+Correctly so. A template with block-level control flow is not valid YAML until
+ArgoCD renders it, so no schema validator can read it. Scalar substitutions like
+`'{{ .name }}'` are fine — they parse as strings — but `range` and `if` at block
+level are not.
+
+**Fix:** explicit `Application` files per add-on per environment.
+
+**Why that way:** the add-ons are not actually uniform — dev has ingress-nginx
+and cert-manager, prod has the ALB controller, and three need different IRSA
+ARNs. ApplicationSet earns its place where N things are genuinely identical,
+which is true of the two workloads and not of the platform. Fifteen explicit
+files that CI can validate beat two templated ones it cannot.
+
+### Helm's `--set` escaping collides with YAML escaping
+
+An IRSA annotation passed as a Helm parameter has to escape the dots, or Helm
+reads them as path separators:
+
+```
+serviceAccount.annotations.eks\.amazonaws\.com/role-arn
+```
+
+In a double-quoted YAML scalar that fails with `found unknown escape character`,
+because YAML processes `\.` itself.
+
+**Fix:** single-quoted YAML scalars, which pass backslashes through literally.
+
+Two escaping layers stacked on each other, and the error message names neither.
+
+## GitOps
+
+### A manifest can exist in Git and never be applied
+
+`platform/karpenter.yaml` was written but not listed in the environment's
+`kustomization.yaml`. The file looked correct, `kustomize build` succeeded,
+kubeconform passed — and the Application simply never existed in the cluster.
+Nothing reports this.
+
+**Fix:** `make orphans`, which flags two variants — a manifest no kustomization
+lists, and a Helm `values.yaml` no Application references in `valueFiles`.
+Mutation-tested.
+
+**Why it matters:** the failure is silent and delayed. You find out when
+something that depended on the missing component fails for an unrelated-looking
+reason.
+
+### Invented a field that does not exist, and the schema caught it
+
+The canary AnalysisTemplate used `failOnError: true`, which is not an Argo
+Rollouts field:
+
+```
+additional properties 'failOnError' not allowed
+```
+
+The real mechanism is `consecutiveErrorLimit`, and getting there changed the
+design. A Prometheus query returning *no data* is an error, not a pass — so a
+canary receiving zero traffic would otherwise sail through every check and be
+promoted on no evidence.
+
+That also meant removing a `clamp_min` from the denominator. Guarding against
+divide-by-zero looked prudent, but it converts "no traffic" into a passing `0/1`
+instead of the empty result that correctly registers as an error.
+
+**Worth noting:** kubeconform caught a field name, and chasing the correct field
+exposed a logic bug the schema could never have found. Schema validation earning
+more than its keep.
+
+### Kustomize will not reference a file outside its root
+
+```
+security; file '.../projects/platform.yaml' is not in or below '.../envs/dev'
+```
+
+Directories outside the root are valid bases; individual files are not. Fixed by
+giving `projects/` its own `kustomization.yaml` and referencing the directory.
+
+### A Component with only patches cannot be built alone
+
+`components/high-availability` carries patches and no `resources`, so
+`kustomize build` on it fails with nothing to accumulate. Correct behaviour — a
+Component is meant to be included, not rendered — but the Makefile was treating
+every directory with a `kustomization.yaml` as a build target. Components are now
+excluded and validated through the overlays that include them.
+
+## Autoscaling
+
+### The service is CPU-bound, and I had assumed the opposite
+
+ADR 0002 originally argued for RPS over CPU on the grounds that `inventory-svc`
+is I/O bound — it awaits Prisma and S3, so latency should degrade before CPU
+does. Load testing the real image against 5000 rows disproved it.
+
+Under load the container sat at **104% of its 1 CPU** while Postgres used 30–55%.
+Node is single-threaded, and Prisma deserialisation plus serialising 3.4KB JSON
+responses is CPU work, not waiting. Capacity scales almost linearly with CPU:
+33 rps at 0.5, 86 at 1.0, 176 at 2.0.
+
+I also had the wrong first hypothesis about the plateau. Throughput flattened
+from concurrency 5 while latency rose linearly, which looked like connection-pool
+queuing — but raising `connection_limit` from 5 to 20 changed nothing
+(88 → 96 → 91 rps, inside noise).
+
+**What changed:** the decision stayed (RPS primary, CPU floor) but for a
+different and better reason — RPS is the unit the SLO is written in, so the
+trigger and the error budget are measured the same way. The ADR now says that
+instead of the claim that was wrong.
+
+### The CPU request was undersized by 10x, which would have broken the autoscaler
+
+`requests.cpu` was `100m`. Measured usage under load is ~1000m.
+
+HPA computes CPU utilisation against the **request**, so that reads as 1000%
+utilisation. A CPU trigger at 80% would have been permanently exceeded and KEDA
+would have held the deployment at `maxReplicaCount` at all times, regardless of
+traffic.
+
+It would have looked like the autoscaler was working. Nothing errors.
+
+**Fix:** `requests.cpu: 1` — what p95 ≤ 300ms actually costs at ~100 rps — with
+the RPS threshold at 70 (70% of measured capacity) and the CPU floor at 80% of a
+now-honest request, so CPU only overtakes RPS when CPU rises without traffic.
+
+**The general lesson:** a resource request is not a guess about size, it is the
+denominator of every utilisation-based scaling decision. Getting it wrong
+silently breaks autoscaling in a way that looks like it is working.
+
+## Application changes
+
+### Next.js 14.2 cannot instrument requests the obvious two ways
+
+`/metrics` on the frontend needed a request counter. Neither standard approach
+works on this version:
+
+- **Middleware** runs on the Edge runtime in 14.2. `prom-client` uses Node APIs
+  that do not exist there. (`nodeMiddleware` arrived in 15.2.)
+- **`instrumentation.ts`** runs once at startup, not per request, and in 14.2
+  still needs `experimental.instrumentationHook`.
+
+**Fix:** explicit instrumentation at the render boundary — `lib/metrics.ts`
+exports an `observed(route, fn)` wrapper that each server component uses around
+its data fetch.
+
+Verified rather than assumed: 12 requests to `/` and 5 to `/cars/:id` produced
+exactly those counts, with metric names and labels identical to inventory-svc, so
+one AnalysisTemplate and one set of SLO rules cover both services.
+
+**Caveat recorded in the code:** this measures server render time, not the
+browser's view, and a framework-level 500 that never reaches a page component is
+not counted. Good enough for canary analysis, which looks for a version that got
+suddenly worse.
+
+**Also:** `prom-client` throws if a metric name is registered twice, and Next.js
+re-evaluates modules on hot reload. The registry hangs off `globalThis` so it is
+a genuine per-process singleton.
+
+### A production-only install would have broken the migration hook
+
+Hardening the inventory-svc image meant `npm ci --omit=dev` in the runtime stage.
+That silently removes `prisma` — which was a devDependency, and which the ArgoCD
+PreSync hook runs *inside this image* on every sync as `prisma migrate deploy`.
+
+The image would have built fine, started fine, served traffic fine, and failed
+the first time a migration ran.
+
+**Fix:** `prisma` moved to `dependencies`, because the CLI genuinely is a runtime
+dependency here. Verified by running `prisma migrate deploy` inside the final
+image against a real database.
+
+**The general shape:** "devDependency" means "not needed at runtime", and a
+sidecar job running in the same image quietly breaks that assumption.
+
+### Image sizes, before and after
+
+| | before | after |
+|---|---|---|
+| frontend | 156MB | 149MB, non-root, read-only root fs |
+| inventory-svc | 542MB | 457MB, non-root, read-only root fs |
+
+The frontend moved to `output: 'standalone'`, which emits a self-contained server
+with only the modules actually imported, so the runtime image needs no npm and no
+devDependencies. Both now run as uid 1000 with a read-only root filesystem —
+verified running, not just configured.
+
+## Content delivery
+
+### Hardening the bucket broke image serving, and I did not notice
+
+The data module sets all four S3 public-access blocks to `true`. The original
+configuration deliberately had `block_public_policy = false` and
+`restrict_public_buckets = false`, because the application builds image URLs as:
+
+```
+https://jimag-dev-car-images.s3.us-east-1.amazonaws.com/<key>
+```
+
+Those now return **403**. The change was correct in isolation and broke a
+consumer nobody re-checked.
+
+**Fix:** CloudFront with Origin Access Control. The bucket stays fully private
+and the distribution reads through a signed origin request, so the images are
+reachable without reopening anything.
+
+**Two things this exposed:**
+
+*Origin Access Identity would not have worked.* OAI cannot sign SigV4, so it
+cannot read SSE-KMS encrypted objects — and these are. OAC is not merely the
+newer option here, it is the only one compatible with the encryption already in
+place.
+
+*A bucket has exactly one policy.* The data module already writes one to enforce
+TLS. Adding a second `aws_s3_bucket_policy` for CloudFront would silently
+overwrite it rather than merge — no error, TLS enforcement just gone. The
+CloudFront statement is merged into the existing document via
+`source_policy_documents` instead.
+
+**The lesson worth keeping:** a security change is not finished when the resource
+is hardened. It is finished when every consumer of that resource has been
+re-tested. "Blocked public access" and "images still load" are two separate
+claims.

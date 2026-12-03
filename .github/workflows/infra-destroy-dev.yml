@@ -1,45 +1,94 @@
-name: Terraform destroy (dev)
+name: terraform destroy (dev)
+
+# Destroying an environment is the single most damaging thing this repository
+# can do, so it is gated three ways:
+#
+#   1. workflow_dispatch only, never on push
+#   2. a typed confirmation string that must match the target exactly
+#   3. a GitHub Environment with a required reviewer, which is also what the
+#      apply role's OIDC trust policy keys on
+#
+# Previously this was a one-click button wired to a role holding iam:* on *.
 
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: "Environment to destroy"
+        required: true
+        default: dev
+        type: choice
+        options: [dev]
       region:
         description: "AWS region"
         required: true
-        default: "us-east-1"
+        default: us-east-1
         type: choice
-        options:
-          - us-east-1
-          - us-west-2
+        options: [us-east-1, us-west-2]
+      confirm:
+        description: "Type the environment name exactly to confirm (e.g. dev)"
+        required: true
+        type: string
 
-# 🔹 Needed for GitHub OIDC → AWS
 permissions:
   contents: read
   id-token: write
 
 jobs:
-  destroy-dev:
+  guard:
+    name: confirm intent
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Verify confirmation matches target
+        run: |
+          if [ "${{ inputs.confirm }}" != "${{ inputs.environment }}" ]; then
+            echo "::error::Confirmation '${{ inputs.confirm }}' does not match target '${{ inputs.environment }}'. Nothing destroyed."
+            exit 1
+          fi
+          echo "Confirmed: destroying ${{ inputs.environment }} in ${{ inputs.region }}"
 
-      - name: Configure AWS (OIDC)
+      - name: Refuse to destroy production
+        run: |
+          case "${{ inputs.environment }}" in
+            prod|prod-*|*-prod)
+              echo "::error::This workflow cannot destroy production."
+              exit 1 ;;
+          esac
+
+  destroy:
+    name: destroy
+    needs: [guard]
+    runs-on: ubuntu-latest
+    environment: destroy-${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read pinned Terraform version
+        id: tf
+        run: echo "version=$(cat .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ steps.tf.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Configure AWS (OIDC, scoped write)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
           aws-region: ${{ inputs.region }}
-          
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: 1.9.5
-          
-      - name: Terraform init (dev)
-        working-directory: live/dev/${{ inputs.region }}
-        run: terraform init -input=false
 
-      - name: Terraform destroy (dev)
-        working-directory: live/dev/${{ inputs.region }}
-        run: terraform destroy -auto-approve -input=false
+      # Reverse of the apply order: a layer cannot be destroyed while a later
+      # layer still depends on the parameters it published.
+      - name: Destroy layers in reverse order
+        run: |
+          set -o pipefail
+          for layer in gitops identity platform data network; do
+            echo "::group::destroy $layer"
+            (
+              cd "environments/${{ inputs.environment }}/${{ inputs.region }}/$layer"
+              terraform init -input=false
+              terraform destroy -input=false -auto-approve -lock-timeout=5m
+            )
+            echo "::endgroup::"
+          done
