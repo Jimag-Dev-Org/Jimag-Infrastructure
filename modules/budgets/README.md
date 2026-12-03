@@ -9,8 +9,8 @@ module "budgets" {
 
   name_prefix       = "jimag"
   alert_emails      = var.budget_alert_emails
-  monthly_limit_usd = 150
-  daily_limit_usd   = 45
+  monthly_limit_usd = 65
+  daily_limit_usd   = 25
 }
 ```
 
