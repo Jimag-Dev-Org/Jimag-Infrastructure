@@ -40,9 +40,12 @@ variable "apply_environments" {
     environment subject rather than the branch subject means AWS write access is
     gated by the Environment's required-reviewer rule, not merely by which branch
     the workflow runs on.
+
+    Must match the workflow_dispatch choices in .github/workflows/terraform.yml
+    exactly; the OIDC subject carries the Environment name verbatim.
   EOT
   type        = list(string)
-  default     = ["dev", "prod"]
+  default     = ["global", "dev", "prod-us-east-1", "prod-us-west-2"]
 }
 
 variable "allowed_regions" {

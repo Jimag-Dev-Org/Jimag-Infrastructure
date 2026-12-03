@@ -15,3 +15,25 @@ variable "root_domain_name" {
   type        = string
   nullable    = false
 }
+
+variable "budget_alert_emails" {
+  description = "Budget and anomaly alert recipients. Not in tfvars (public repo): set TF_VAR_budget_alert_emails='[\"you@example.com\"]' locally, or the BUDGET_ALERT_EMAILS secret in CI."
+  type        = list(string)
+  nullable    = false
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly ceiling for the whole account."
+  type        = number
+}
+
+variable "daily_budget_usd" {
+  description = "One day's spend above this means something ran away."
+  type        = number
+}
+
+variable "enable_cost_anomaly_monitor" {
+  description = "false if the account already has an AWS-services anomaly monitor (one is allowed per account)."
+  type        = bool
+  default     = true
+}

@@ -22,7 +22,7 @@ on:
         required: true
         default: dev
         type: choice
-        options: [dev, prod-us-east-1, prod-us-west-2]
+        options: [global, dev, prod-us-east-1, prod-us-west-2]
 
 concurrency:
   group: terraform-${{ github.ref }}
@@ -141,7 +141,13 @@ jobs:
       - name: Resolve target
         id: target
         run: |
+          layers="network data platform identity gitops"
           case "${{ github.event.inputs.environment || 'dev' }}" in
+            # Account-wide: DNS lookup and budgets. Apply once, before any
+            # environment, so no lab run is ever unwatched.
+            global)          echo "path=environments/global/us-east-1"   >> "$GITHUB_OUTPUT"
+                             echo "region=us-east-1"                     >> "$GITHUB_OUTPUT"
+                             layers="." ;;
             dev)             echo "path=environments/dev/us-east-1"      >> "$GITHUB_OUTPUT"
                              echo "region=us-east-1"                     >> "$GITHUB_OUTPUT" ;;
             prod-us-east-1)  echo "path=environments/prod/us-east-1"     >> "$GITHUB_OUTPUT"
@@ -149,6 +155,7 @@ jobs:
             prod-us-west-2)  echo "path=environments/prod/us-west-2"     >> "$GITHUB_OUTPUT"
                              echo "region=us-west-2"                     >> "$GITHUB_OUTPUT" ;;
           esac
+          echo "layers=$layers" >> "$GITHUB_OUTPUT"
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -161,9 +168,13 @@ jobs:
       #
       # Order matters: each layer publishes what the next reads.
       - name: Apply layers in order
+        env:
+          # Only the global root declares this. Kept out of tfvars because the
+          # repo is public. Format: ["you@example.com"]
+          TF_VAR_budget_alert_emails: ${{ secrets.BUDGET_ALERT_EMAILS }}
         run: |
           set -o pipefail
-          for layer in network data platform identity gitops; do
+          for layer in ${{ steps.target.outputs.layers }}; do
             echo "::group::apply $layer"
             (
               cd "${{ steps.target.outputs.path }}/$layer"

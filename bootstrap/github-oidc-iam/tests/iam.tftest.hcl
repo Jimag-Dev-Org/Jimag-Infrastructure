@@ -163,3 +163,32 @@ run "hosted_zone_id_must_be_a_real_zone_id" {
 
   expect_failures = [var.hosted_zone_id]
 }
+
+# The apply role can manage its own budgets but not any budget in the account.
+run "apply_role_budgets_are_scoped_to_the_prefix" {
+  command = plan
+
+  assert {
+    # anytrue, not alltrue: an empty match must fail, not pass vacuously.
+    condition = anytrue([
+      for s in jsondecode(data.aws_iam_policy_document.tf_apply_cost.json).Statement :
+      s.Sid == "ManagePlatformBudgets" && endswith(s.Resource, ":budget/jimag-*")
+    ])
+    error_message = "The apply role can modify budgets outside the jimag- prefix."
+  }
+}
+
+# This drifted once: the workflow applied prod as "prod-us-east-1" while the
+# role trusted only "prod", so every prod apply would have been refused by STS.
+run "apply_role_trusts_every_environment_the_workflow_can_target" {
+  command = plan
+
+  # ["true"], not ["on"]: yamldecode follows YAML 1.1, where a bare `on` key
+  # is the boolean true.
+  assert {
+    condition = toset(var.apply_environments) == toset(
+      yamldecode(file("../../.github/workflows/terraform.yml"))["true"]["workflow_dispatch"]["inputs"]["environment"]["options"]
+    )
+    error_message = "apply_environments and the workflow's environment choices differ. The apply role would refuse the missing ones."
+  }
+}

@@ -7,3 +7,8 @@ output "hosted_zone_name_servers" {
   description = "Zone nameservers. Useful for confirming the registrar still points here."
   value       = data.aws_route53_zone.root.name_servers
 }
+
+output "budget_names" {
+  description = "Account budgets."
+  value       = module.budgets.budget_names
+}

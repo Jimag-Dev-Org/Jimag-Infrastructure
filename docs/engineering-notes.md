@@ -584,3 +584,31 @@ test asserts the ECR bucket stays in the policy.
 The same idea doesn't work for interface endpoints. `aws:PrincipalAccount` is
 missing on `sts:AssumeRoleWithWebIdentity`, so a blanket policy breaks IRSA.
 Left at the default and recorded in known-gaps.
+
+## Cost controls
+
+### Prod could never have been applied from CI
+
+Found while adding a `global` target to the pipeline. The workflow applies prod
+under the GitHub Environments `prod-us-east-1` and `prod-us-west-2`, but the
+apply role's trust policy only allowed `dev` and `prod`. The OIDC subject
+carries the Environment name verbatim, so STS would have refused every prod run
+with `Not authorized to perform sts:AssumeRoleWithWebIdentity`. Nobody had
+noticed because prod had never been applied.
+
+Fix: the trust list now matches the workflow choices, and a test reads the
+workflow YAML and fails if the two ever differ. Two names in two files that must
+agree is exactly the kind of thing a test should own, not a reviewer's memory.
+
+That test failed the first time with `The given key does not identify an
+element`. `yamldecode` follows YAML 1.1, where a bare `on:` key is the boolean
+`true`, so the workflow's trigger block lives under `"true"`. It's the same
+quirk that turns the country code `NO` into `false`.
+
+### Budgets are alarms, not brakes
+
+Budget alerts sit in the `global` root, applied before any environment. The
+forecast alert is what catches a forgotten prod, not the actual-spend ones:
+billing lags by hours, but two idle days move the month's forecast right away.
+The real brake is Karpenter's `limits.cpu`, cut from 200 to 16. That caps node
+spend at roughly $0.75/hour and leaves extra pods Pending instead of billed.

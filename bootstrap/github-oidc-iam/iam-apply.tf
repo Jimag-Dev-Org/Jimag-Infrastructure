@@ -1,7 +1,7 @@
 # Apply role: scoped write, reachable only through a GitHub Environment or the
 # default branch. Never from a pull request.
 #
-# Permissions are split into four policies by concern rather than held in one
+# Permissions are split into one policy per concern rather than held in one
 # document: IAM caps a managed policy at 6144 characters, and separate policies
 # make it obvious what was granted for what reason.
 
@@ -348,4 +348,53 @@ resource "aws_iam_role_policy" "tf_apply_dns" {
   name   = "${local.prefix}-tf-apply-dns"
   role   = aws_iam_role.tf_apply.id
   policy = data.aws_iam_policy_document.tf_apply_dns.json
+}
+
+# ---------------------------------------------------------------------------
+# Cost alerts (environments/global: modules/budgets)
+# ---------------------------------------------------------------------------
+
+data "aws_iam_policy_document" "tf_apply_cost" {
+  # Budgets support resource ARNs, so the role can only touch jimag-* budgets,
+  # not one finance set up by hand.
+  statement {
+    sid    = "ManagePlatformBudgets"
+    effect = "Allow"
+    actions = [
+      "budgets:ViewBudget",
+      "budgets:ModifyBudget",
+      "budgets:ListTagsForResource",
+      "budgets:TagResource",
+      "budgets:UntagResource",
+    ]
+    resources = ["arn:aws:budgets::${local.account_id}:budget/${local.prefix}-*"]
+  }
+
+  # Create calls have no ARN until the monitor exists, so this can't be
+  # narrowed by resource. Anomaly detection only reads billing data and sends
+  # email; the worst a misuse does is delete an alert.
+  statement {
+    sid    = "ManageCostAnomalyDetection"
+    effect = "Allow"
+    actions = [
+      "ce:CreateAnomalyMonitor",
+      "ce:GetAnomalyMonitors",
+      "ce:UpdateAnomalyMonitor",
+      "ce:DeleteAnomalyMonitor",
+      "ce:CreateAnomalySubscription",
+      "ce:GetAnomalySubscriptions",
+      "ce:UpdateAnomalySubscription",
+      "ce:DeleteAnomalySubscription",
+      "ce:ListTagsForResource",
+      "ce:TagResource",
+      "ce:UntagResource",
+    ]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "tf_apply_cost" {
+  name   = "${local.prefix}-tf-apply-cost"
+  role   = aws_iam_role.tf_apply.id
+  policy = data.aws_iam_policy_document.tf_apply_cost.json
 }

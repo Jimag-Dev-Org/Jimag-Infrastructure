@@ -1,7 +1,7 @@
 # Account-level singletons shared by every environment.
 #
-# At present that is one thing: the Route53 hosted zone, which every region's
-# ACM certificate validates against.
+# The Route53 hosted zone, which every region's ACM certificate validates
+# against, and the account's spend alerts.
 
 # Read, never managed. The zone was created outside Terraform, and a destroy
 # here would change the domain's nameservers — breaking DNS for every
@@ -25,4 +25,16 @@ resource "aws_ssm_parameter" "hosted_zone_name" {
   description = "Root domain name."
   type        = "String"
   value       = var.root_domain_name
+}
+
+# Applied first, before any environment, so a lab run is never unwatched.
+module "budgets" {
+  source = "../../../modules/budgets"
+
+  name_prefix       = "jimag"
+  alert_emails      = var.budget_alert_emails
+  monthly_limit_usd = var.monthly_budget_usd
+  daily_limit_usd   = var.daily_budget_usd
+
+  enable_anomaly_detection = var.enable_cost_anomaly_monitor
 }
