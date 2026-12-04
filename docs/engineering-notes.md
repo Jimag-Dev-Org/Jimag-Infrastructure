@@ -612,3 +612,36 @@ forecast alert is what catches a forgotten prod, not the actual-spend ones:
 billing lags by hours, but two idle days move the month's forecast right away.
 The real brake is Karpenter's `limits.cpu`, cut from 200 to 16. That caps node
 spend at roughly $0.75/hour and leaves extra pods Pending instead of billed.
+
+### Error logs said every failed request returned 200
+
+Found while upgrading inventory-svc to NestJS 12. The logging interceptor read
+`res.statusCode` inside the error path, but Nest's exception filter sets the
+status *after* interceptors run. So a 404 or 500 was logged as
+`"statusCode":200`. Any log-based alert on 5xx would never have fired. The
+metrics interceptor was right because it reads `err.getStatus()`. The fix uses
+the error's own status, and a test now asserts on real 4xx responses.
+
+### Prisma 7 refused to build the image without a database
+
+`prisma generate` in the Dockerfile failed with
+`PrismaConfigEnvError: Cannot resolve environment variable: DATABASE_URL`.
+Prisma 7 moved the URL into `prisma.config.ts`, and its `env()` helper throws
+when the variable is unset, even for commands that never connect. Image builds
+have no database by design, so the config reads `process.env` directly and
+leaves `migrate deploy` to fail loudly at run time instead.
+
+### The app image was 573MB, mostly a CLI it never runs
+
+The Prisma 7 CLI pulls in Studio, an embedded Postgres and TypeScript, about
+200MB the app never touches, all of it CVE scan surface. Migrations now get
+their own image (`--target migrate`) from the same commit and version tag. The
+app image carries only the generated client and the pg driver.
+
+### 25GB of Terraform providers filled the disk
+
+The Docker build died with `input/output error` from BuildKit. The real cause
+was a full disk: every root and module had its own `.terraform` with a full
+copy of the AWS provider (~800MB each, 25GB total). Fix: `TF_PLUGIN_CACHE_DIR`
+so every root shares one copy, and the per-module `.terraform` folders (created
+by running `init` inside modules) aren't needed at all.
