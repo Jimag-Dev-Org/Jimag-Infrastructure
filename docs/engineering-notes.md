@@ -727,3 +727,48 @@ Once Nest's logs were JSON, the first test request (an unknown car) logged
 error-rate alert. Now 4xx logs at `warn` and only 5xx at `error`. Same
 reasoning as the SLO: errors are the server's fault, not the caller's.
 
+
+### Car photos would never have shown on the home page
+
+The list page built each cover URL itself, on the server, using
+`NEXT_PUBLIC_API_BASE`. In the prod image that's `/api`, a relative path. A
+browser resolves that against the site, but the server has no site to resolve
+it against, so the fetch failed. The `catch` returned `null`, and every car
+rendered without a photo. No error, no log line.
+
+It was also an N+1: one extra API call per car on every page view, even
+though the list response already included `primaryImageUrl`. The page now uses
+that field: zero extra calls, and the URL comes from the API, which knows the
+CDN. Lesson: a `catch { return null }` around a fetch hides exactly this kind
+of bug.
+
+### `NEXT_PUBLIC_*` broke "build once, deploy everywhere"
+
+Next.js copies `NEXT_PUBLIC_*` values into the JavaScript bundle at `docker
+build` time. The image base URL and site name were build args, so the dev
+image and the prod image were different builds. You couldn't promote the one
+you'd tested. Everything is now runtime env read on the server (the CSP image
+origin, the internal API URL, the admin flag), and the browser only ever calls
+the same-origin `/api`.
+
+### The CSP and React's inline styles
+
+The strict CSP (per-request nonce, `strict-dynamic`) would also have blocked
+the `style="..."` attributes React renders from `style={{}}`, so the layout
+would break. I allowed `style-src-attr 'unsafe-inline'` only, not inline
+`<style>` or scripts. Style attributes can't execute code. Moving every style
+into CSS files would remove even that, but it's a UI refactor for later.
+
+The linter also wanted `next/image` instead of `<img>`. I turned that rule off
+deliberately: photos come from CloudFront, and the Next.js optimiser would pull
+every image back through the app server.
+
+### Exit code 143 looked like a crash
+
+`docker stop` on the frontend returned exit 143 (128 + SIGTERM), while the API
+exits 0. It looked like Next.js was being killed mid-request. Instead of
+trusting the docs or my guess, I tested it: paused the API so a page request
+hung, sent SIGTERM to the frontend, then unpaused. The in-flight request
+finished with 200, new connections were refused during the drain, and only
+then did it exit with 143. So it drains properly. 143 is just how it reports
+the signal, and Kubernetes treats it as a normal stop.
