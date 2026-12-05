@@ -635,8 +635,15 @@ leaves `migrate deploy` to fail loudly at run time instead.
 
 The Prisma 7 CLI pulls in Studio, an embedded Postgres and TypeScript, about
 200MB the app never touches, all of it CVE scan surface. Migrations now get
-their own image (`--target migrate`) from the same commit and version tag. The
-app image carries only the generated client and the pg driver.
+their own image (`--target migrate`) from the same commit and version tag.
+
+Moving `prisma` to devDependencies changed nothing: still 573MB. `@prisma/client`
+declares `prisma` and `typescript` as optional peers, so the lockfile marks
+them `devOptional`, and `npm ci --omit=dev` keeps devOptional packages. It took
+`--omit=optional` to drop them. Prisma also ships a query compiler for five
+databases; pruning all but PostgreSQL took the app image to 263MB, roughly the
+160MB Node base plus the app. The container test against a real Postgres is
+what proves the prune didn't remove something the client loads.
 
 ### 25GB of Terraform providers filled the disk
 
