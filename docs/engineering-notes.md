@@ -613,6 +613,66 @@ billing lags by hours, but two idle days move the month's forecast right away.
 The real brake is Karpenter's `limits.cpu`, cut from 200 to 16. That caps node
 spend at roughly $0.75/hour and leaves extra pods Pending instead of billed.
 
+## v0.1.0 hardening (December 2026)
+
+Before the first real deploy I reviewed every repo instead of shipping what
+"worked". These are the things that went wrong along the way.
+
+### The audit: Node 20 was already end of life
+
+Node 20 went EOL in April 2026, so both images were running a runtime with no
+security patches. `npm audit` on the backend found 41 vulnerabilities, 2 of
+them critical (`proxy-addr`, `fast-xml-parser`), mostly via NestJS 10 and
+Express 4. The frontend was on Next.js 14 with a critical CVE. Nothing was
+broken, which is exactly why nobody had looked.
+
+Upgraded to Node 24, NestJS 12, Prisma 7. Backend audit: 41 -> 0.
+
+### NestJS 12 would not install
+
+`npm install` failed with `ERESOLVE` twice. First the old NestJS 10 dev
+packages conflicted with the new core, so I rewrote the versions and
+regenerated the lockfile rather than forcing it. Then
+`peer typescript@"^6.0.0" from @nestjs/schematics@12`: Nest 12 needs
+TypeScript 6. I didn't use `--legacy-peer-deps`, because that just hides
+the conflict until runtime.
+
+One transitive package was still flagged: Prisma pins `effect@3.20`
+(ReDoS, GHSA-7589-6fvf-x4pw). `npm audit fix` wanted to *downgrade* Prisma
+to 6.12. An `overrides` entry to the patched 3.22.x is the smaller change.
+
+### npm 11 blocked install scripts
+
+After the upgrade, npm refused to run postinstall scripts until each package
+was approved. Prisma, its engines, SWC and esbuild need theirs. `@scarf/scarf`
+is an install-time usage tracker, so it's denied. The approvals live in
+`package.json` under `allowScripts`, so they're reviewed in PRs like any
+other dependency change. This is the defence against the `postinstall`
+supply-chain attacks of the last few years.
+
+### Anyone on the internet could edit or delete any car
+
+`POST/PATCH/DELETE /api/cars` and the upload URL had no auth at all. Login
+(Cognito) is planned for v0.2.0, so for now prod is read-only: a guard
+returns **403 Forbidden** unless `WRITES_ENABLED=true`, which only dev sets.
+The 403 in the container test is that guard working, not a failure.
+
+Why not ship and add auth later? Because "temporarily unauthenticated" in
+prod is how real breaches happen. Read-only until auth exists costs nothing.
+
+### The upload URL accepted SVG and any size
+
+The presign route allowed any `image/*` type, SVG included, which can carry
+script. It also used a presigned **PUT**, and a PUT signature can't limit
+file size. The client also chose part of the S3 key, and `addImage` would
+attach any key, including another listing's photo.
+
+Now it's a presigned **POST** with a policy S3 enforces itself: JPEG, PNG,
+WebP or AVIF only, 1 byte to 10MB, and the server picks the key under
+`cars/<id>/`. Registering a photo checks the prefix and does a `HeadObject`,
+so the file must really exist. It also dropped the `ServerSideEncryption:
+AES256` header, which contradicted the bucket's KMS default.
+
 ### Error logs said every failed request returned 200
 
 Found while upgrading inventory-svc to NestJS 12. The logging interceptor read
@@ -652,3 +712,18 @@ was a full disk: every root and module had its own `.terraform` with a full
 copy of the AWS provider (~800MB each, 25GB total). Fix: `TF_PLUGIN_CACHE_DIR`
 so every root shares one copy, and the per-module `.terraform` folders (created
 by running `init` inside modules) aren't needed at all.
+
+### I missed patching the migration image's OS
+
+Trivy on the new images: app 0 HIGH/CRITICAL, migration image 7. I'd put
+`apk upgrade` in the app stage and forgotten it in the migrate stage, which
+I added later. A scanner catching your own copy-paste gap is the argument for
+making Trivy block the pipeline instead of just reporting.
+
+### A 404 would have paged someone
+
+Once Nest's logs were JSON, the first test request (an unknown car) logged
+`"level":"error"`. Every 404 and validation failure would count toward an
+error-rate alert. Now 4xx logs at `warn` and only 5xx at `error`. Same
+reasoning as the SLO: errors are the server's fault, not the caller's.
+
