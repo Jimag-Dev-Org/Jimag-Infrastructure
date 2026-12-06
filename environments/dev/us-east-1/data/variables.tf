@@ -110,3 +110,9 @@ variable "enable_dr_replica" {
   type        = bool
   default     = false
 }
+
+variable "images_domain_name" {
+  description = "Public hostname for car photos (CloudFront). null skips the CDN."
+  type        = string
+  default     = null
+}

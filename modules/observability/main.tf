@@ -10,6 +10,7 @@
 # from the start — a group Fluent Bit creates has neither, and retention cannot
 # be applied retroactively to logs already expired.
 resource "aws_cloudwatch_log_group" "workloads" {
+  #checkov:skip=CKV_AWS_338:Retention is var.workload_log_retention_days per environment. A one-year floor is a compliance default this platform has no requirement for yet.
   name              = "/aws/eks/${var.name_prefix}/workloads"
   retention_in_days = var.workload_log_retention_days
   kms_key_id        = var.kms_key_arn

@@ -12,3 +12,8 @@ output "budget_names" {
   description = "Account budgets."
   value       = module.budgets.budget_names
 }
+
+output "ecr_repository_urls" {
+  description = "Shared registry, one repo per image."
+  value       = { for k, m in module.ecr : k => m.repository_url }
+}

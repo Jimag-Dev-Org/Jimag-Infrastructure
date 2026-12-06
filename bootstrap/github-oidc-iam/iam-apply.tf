@@ -355,6 +355,8 @@ resource "aws_iam_role_policy" "tf_apply_dns" {
 # ---------------------------------------------------------------------------
 
 data "aws_iam_policy_document" "tf_apply_cost" {
+  #checkov:skip=CKV_AWS_356:Cost Explorer anomaly monitors and subscriptions have no ARN until created. Budgets, which do, are scoped to jimag-*.
+  #checkov:skip=CKV_AWS_111:Same statement. The worst misuse is deleting a cost alert.
   # Budgets support resource ARNs, so the role can only touch jimag-* budgets,
   # not one finance set up by hand.
   statement {

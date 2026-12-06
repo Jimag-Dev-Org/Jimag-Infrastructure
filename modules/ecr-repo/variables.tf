@@ -37,6 +37,12 @@ variable "image_tag_mutability" {
   }
 }
 
+variable "mutability_exclusions" {
+  description = "Tag wildcards exempt from immutability, e.g. [\"sha256-*\"] for cosign signatures. Image tags stay immutable."
+  type        = list(string)
+  default     = []
+}
+
 variable "untagged_image_expiry_days" {
   description = "Days before an untagged image is expired. Untagged images are layers orphaned by a re-push and cost money for nothing."
   type        = number

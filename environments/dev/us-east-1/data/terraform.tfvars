@@ -15,10 +15,14 @@ db_skip_final_snapshot     = true
 
 images_bucket_force_destroy = true
 
-ecr_repository_names = ["inventory-svc", "car-website-frontend"]
+# Images live in the shared registry in the global root.
+ecr_repository_names = []
 
 # Dev has no paired region. The peer provider is configured but every read that
 # uses it is disabled.
 peer_region               = "us-west-2"
 enable_images_replication = false
 enable_dr_replica         = false
+
+# Photos are served from CloudFront; the bucket itself stays private.
+images_domain_name = "images.dev.jimagcars.com"

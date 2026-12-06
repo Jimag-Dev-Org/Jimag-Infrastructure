@@ -69,6 +69,9 @@ module "data" {
   images_bucket_force_destroy = var.images_bucket_force_destroy
   ecr_repository_names        = var.ecr_repository_names
 
+  # Bucket policy grants read to this distribution only.
+  cloudfront_distribution_arn = var.images_domain_name == null ? null : module.cdn[0].distribution_arn
+
   # Cross-region replication is configured only in the primary region. DR may
   # depend on primary; primary must never depend on DR, or a DR problem blocks
   # a primary apply.

@@ -284,6 +284,7 @@ resource "aws_vpc_endpoint" "s3" {
 # private DNS on, the normal service hostname (sts.us-east-1.amazonaws.com)
 # resolves to them, so no client configuration changes.
 resource "aws_security_group" "endpoints" {
+  #checkov:skip=CKV2_AWS_5:Attached to every interface endpoint via security_group_ids below; checkov does not follow the count index.
   count = length(var.interface_endpoints) > 0 ? 1 : 0
 
   name        = "${var.name_prefix}-vpc-endpoints"

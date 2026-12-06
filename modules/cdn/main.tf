@@ -63,6 +63,7 @@ resource "aws_cloudfront_response_headers_policy" "images" {
     strict_transport_security {
       access_control_max_age_sec = 31536000
       include_subdomains         = true
+      preload                    = true
       override                   = true
     }
   }
@@ -83,6 +84,11 @@ resource "aws_cloudfront_response_headers_policy" "images" {
 }
 
 resource "aws_cloudfront_distribution" "this" {
+  #checkov:skip=CKV_AWS_68:WAF on the CDN and ALB is the next milestone (v0.2.0 hardening). Images are static, read-only GETs; there is no input to attack here.
+  #checkov:skip=CKV2_AWS_47:Same as CKV_AWS_68. The Log4j rule set comes with the WAF.
+  #checkov:skip=CKV_AWS_305:An image CDN has no index page; every request names an object key.
+  #checkov:skip=CKV_AWS_310:Origin failover to the replicated us-west-2 bucket belongs to the DR phase, with Route53 failover.
+  #checkov:skip=CKV_AWS_374:No geographic business restriction exists. Blocking countries is a legal decision, not a default.
   enabled             = true
   is_ipv6_enabled     = true
   comment             = "${var.name_prefix} car images"

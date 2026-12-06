@@ -37,3 +37,9 @@ variable "enable_cost_anomaly_monitor" {
   type        = bool
   default     = true
 }
+
+variable "ecr_repository_names" {
+  description = "Shared image repositories, created as jimag-<name>."
+  type        = list(string)
+  default     = ["inventory-svc", "inventory-svc-migrate", "car-website-frontend"]
+}

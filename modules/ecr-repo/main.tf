@@ -3,7 +3,17 @@
 resource "aws_ecr_repository" "this" {
   name = var.name
 
-  image_tag_mutability = var.image_tag_mutability
+  image_tag_mutability = length(var.mutability_exclusions) > 0 && var.image_tag_mutability == "IMMUTABLE" ? "IMMUTABLE_WITH_EXCLUSION" : var.image_tag_mutability
+
+  # Only signature/attestation tags (sha256-<digest>.sig/.att) may be
+  # rewritten. Image tags stay immutable.
+  dynamic "image_tag_mutability_exclusion_filter" {
+    for_each = var.mutability_exclusions
+    content {
+      filter      = image_tag_mutability_exclusion_filter.value
+      filter_type = "WILDCARD"
+    }
+  }
 
   # Records findings; does not block a push.
   image_scanning_configuration {

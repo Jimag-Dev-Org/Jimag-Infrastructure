@@ -178,6 +178,28 @@ run "apply_role_budgets_are_scoped_to_the_prefix" {
   }
 }
 
+# CI could create keys only by tagging them as ours, so it can never mint an
+# untagged key it then can't see, and can't touch keys outside the project.
+run "apply_role_kms_is_scoped_by_project_tag" {
+  command = plan
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(data.aws_iam_policy_document.tf_apply_keys_edge.json).Statement :
+      s.Sid == "CreateTaggedKeys" && s.Condition.StringEquals["aws:RequestTag/Project"] == "jimag-autos"
+    ])
+    error_message = "kms:CreateKey is not conditioned on the Project tag."
+  }
+
+  assert {
+    condition = anytrue([
+      for s in jsondecode(data.aws_iam_policy_document.tf_apply_keys_edge.json).Statement :
+      s.Sid == "ManageProjectKeys" && s.Condition.StringEquals["aws:ResourceTag/Project"] == "jimag-autos"
+    ])
+    error_message = "KMS key management is not scoped to project-tagged keys."
+  }
+}
+
 # This drifted once: the workflow applied prod as "prod-us-east-1" while the
 # role trusted only "prod", so every prod apply would have been refused by STS.
 run "apply_role_trusts_every_environment_the_workflow_can_target" {

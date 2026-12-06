@@ -17,7 +17,8 @@ db_skip_final_snapshot     = false
 
 images_bucket_force_destroy = false
 
-ecr_repository_names = ["inventory-svc", "car-website-frontend"]
+# Images live in the shared registry in the global root.
+ecr_repository_names = []
 
 # The database here is a cross-region read replica of the primary, so the
 # primary's data layer must be applied first.

@@ -33,6 +33,11 @@ output "images_bucket_id" {
   value       = aws_s3_bucket.images.id
 }
 
+output "images_bucket_regional_domain_name" {
+  description = "Regional endpoint for the images bucket; the CloudFront origin."
+  value       = aws_s3_bucket.images.bucket_regional_domain_name
+}
+
 output "images_bucket_arn" {
   description = "Car images bucket ARN. Scope IRSA policies with this rather than rebuilding the ARN from a literal."
   value       = aws_s3_bucket.images.arn

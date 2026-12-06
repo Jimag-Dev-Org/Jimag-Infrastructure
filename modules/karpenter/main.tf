@@ -179,6 +179,7 @@ resource "aws_iam_role" "controller" {
 }
 
 data "aws_iam_policy_document" "controller" {
+  #checkov:skip=CKV_AWS_356:EC2 Describe*, pricing and instance-type calls accept no resource ARN. Launch and terminate are scoped by the cluster tag below.
   # Launching and inspecting instances. Describe calls take no resource ARN —
   # Karpenter enumerates instance types, AMIs, subnets and prices before it
   # knows what it will launch.

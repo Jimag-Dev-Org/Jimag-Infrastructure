@@ -103,7 +103,12 @@ lint:
 
 scan:
 	@echo "==> checkov"
-	@checkov -d . --framework terraform --quiet --compact --skip-path '.terraform' --skip-path '.git' 2>&1 | tail -60
+	@# Pinned to the CI version. Falls back to Docker, and fails if neither works:
+	@# piping to tail once hid "checkov: command not found" behind a PASSED.
+	@set -o pipefail; \
+	if command -v checkov >/dev/null 2>&1; then CK="checkov"; \
+	else CK="docker run --rm -v $(CURDIR):/tf -w /tf bridgecrew/checkov:3.3.11"; fi; \
+	$$CK -d . --framework terraform --quiet --compact --skip-path '.terraform' --skip-path '.git' 2>&1 | tail -60
 
 test:
 	@echo "==> terraform test"

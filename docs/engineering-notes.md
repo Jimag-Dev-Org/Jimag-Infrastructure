@@ -823,3 +823,85 @@ The repos use `IMMUTABLE` tags. Older cosign stores signatures as tags
 which immutability forbids. Cosign 3 should use the OCI referrers API, which
 ECR supports, but I haven't verified that against ECR yet. If it fails, the
 fix is an ECR immutability exclusion filter for `sha256-*` tags only.
+
+### The CDN module existed but nothing used it
+
+Wiring the prod image URL to CloudFront, I went looking for the
+distribution's domain and found the `cdn` module wasn't called by any
+environment. The KMS key already allowed CloudFront to decrypt, and the
+bucket policy had an OAC branch waiting for a distribution ARN. But the
+bucket is private, so every photo URL in every environment would have
+returned 403. The pieces were reviewed one at a time and never assembled.
+
+Now each data root creates a certificate, the distribution at
+`images.<env>.jimagcars.com`, and the DNS alias, and passes the ARN into the
+bucket policy. Prod in us-west-2 has the same files with the CDN switched
+off, because the drift guard (next note) requires identical roots.
+
+### The drift guard caught me skipping a region
+
+I added the CDN to the dev and prod us-east-1 data roots and left us-west-2
+alone, since it doesn't serve photos. `make check` failed with
+`DRIFT environments/prod/us-west-2/data/main.tf differs from
+environments/dev/us-east-1/data/main.tf`. That's the point of the guard:
+environment roots must be identical code and differ only in tfvars, or a
+region silently falls behind. The fix was to copy the same files and leave
+`images_domain_name` unset there.
+
+### CI pushed to repos that didn't exist
+
+The GitOps overlays pointed at `jimag-inventory-svc`, but the pipeline I'd
+written pushed to `$REGISTRY/inventory-svc`. The ECR push role is scoped to
+`jimag-*`, so the first push would have failed with AccessDenied. Writing the
+overlays is what exposed it. The pipeline now has one `REPO_PREFIX`.
+
+### My script deleted every ConfigMap's metadata
+
+To rewrite the four environment ConfigMaps I cut each file at `data:` and
+replaced what followed. The first `data:` was inside a header comment, so
+I deleted `metadata.name` too. `kustomize build` failed with
+`missing metadata.name in object {{v1 ConfigMap}}`. I restored the files
+from git and matched `\ndata:\n` instead. It's also a good argument for
+running `make validate` after every manifest edit, not just at the end.
+
+### The seed job would have wiped dev on every sync
+
+The dev seed ran `prisma/seed.ts`, which starts with
+`prisma.car.deleteMany()`. As a PostSync hook it ran after *every* ArgoCD
+sync, so any listing added in dev disappeared on the next deploy. It also
+needed `npx tsx`, which no image has anymore. It's now `prisma/seed.sql`
+with `ON CONFLICT (vin) DO NOTHING`, run by the migration image. Run twice
+against Postgres 17, it left the same 3 rows.
+
+### CI could never have created a KMS key
+
+Checking that the apply role could create the new CloudFront distribution, I
+found it had no `cloudfront:*` at all, and no `kms:CreateKey` either. The
+network layer creates a KMS key for every environment, so a CI apply of any
+environment would have failed at its first layer with AccessDenied. Every
+environment that ever existed had been applied locally, with an admin user.
+The pipeline looked complete and had never once done its job end to end.
+
+The new permission is a separate managed policy, because the role's inline
+policies are close to IAM's 10,240-character limit. `CreateKey` is only
+allowed when the request tags the key `Project=jimag-autos`, and key
+management only touches keys carrying that tag. A new `terraform test` asserts
+both conditions.
+
+### `make check` said PASSED while the security scan never ran
+
+checkov wasn't installed on my machine. The Makefile ran
+`checkov ... | tail -60`, so the pipeline's exit code was `tail`'s, which is
+0. `bash: checkov: command not found` scrolled past and `make check PASSED`
+printed at the bottom. I only noticed because I ran the scan by hand to look
+at the new IAM policy.
+
+Running it for real (pinned 3.3.11, the CI version, via Docker) found 12
+failures. Some were mine: the new ECR KMS key had no explicit key policy, and
+the CDN's HSTS lacked `preload`. Others were older and had never been seen:
+the budgets policy, Karpenter's Describe calls, workload log retention. Each
+is now either fixed or skipped with a one-line reason next to the resource.
+The CloudFront WAF skip says plainly that it's the next milestone.
+
+The Makefile now uses `set -o pipefail`, falls back to the pinned Docker
+image, and fails if neither runs. A check that can't run must not pass.
