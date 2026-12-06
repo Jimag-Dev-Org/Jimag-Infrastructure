@@ -772,3 +772,54 @@ hung, sent SIGTERM to the frontend, then unpaused. The in-flight request
 finished with 200, new connections were refused during the drain, and only
 then did it exit with 143. So it drains properly. 143 is just how it reports
 the signal, and Kubernetes treats it as a normal stop.
+
+### The old promote job shipped an image nobody had scanned
+
+`ci.yaml` built and Trivy-scanned an image, then threw it away.
+`promote-dev.yaml` built a *second* image and pushed that one. So what ran in
+the cluster was never the thing that was scanned, and Trivy was report-only
+anyway. It had two more bugs. The optional `git_sha` input never checked that
+commit out, so it built HEAD and labelled it with whatever SHA you typed. And
+the input went straight into a `run:` script as `${{ inputs.git_sha }}`, which
+is shell injection for anyone who can trigger the workflow.
+
+Replaced by one pipeline: the image that's scanned is the image that's
+pushed, signed, deployed to dev, and later tagged for prod by digest.
+
+### The image registry would have been destroyed with the lab
+
+ECR repos were created inside each environment's data layer
+(`jimag-dev-inventory-svc`). The cost plan is apply, test, destroy, and every
+destroy of dev would also delete the registry and every image in it, release
+history included. Separate per-environment repos also make "build once,
+promote" impossible without copying images between them. The registry is
+account-wide and long-lived, so it moves to the `global` root with one repo
+per image.
+
+### Branches are not environments
+
+The app repos ran `develop` -> `main`, with dev built from develop. A release
+merged to main, and the natural next step was to build main, which is a
+different artifact from what dev tested. We switched to trunk-based: `main`
+only, every merge builds once, and environments are GitOps overlays that point
+at digests. dev and prod still exist. They're just not branches.
+
+### My SBOM step would have failed on its first real run
+
+The signing step generated the SBOM by pointing the Trivy *container* at the
+ECR image. That container has no AWS credentials, so it can't pull from
+ECR. I caught it rereading the workflow, before it ever ran. The SBOM now comes
+from the local copy that was just scanned, which is the same image.
+
+Also seen while testing the smoke step locally: `"local/$APP:ci"` became
+`local/car-website-frontendi`. In zsh, `:c` after a variable is a modifier.
+GitHub runners use bash, so the workflow is fine, but it's a good reason
+to write `${APP}` in anything that might be pasted into a terminal.
+
+### Open question for the first real run: signatures vs immutable tags
+
+The repos use `IMMUTABLE` tags. Older cosign stores signatures as tags
+(`sha256-<digest>.sig`), and adding a second attestation rewrites a tag,
+which immutability forbids. Cosign 3 should use the OCI referrers API, which
+ECR supports, but I haven't verified that against ECR yet. If it fails, the
+fix is an ECR immutability exclusion filter for `sha256-*` tags only.
