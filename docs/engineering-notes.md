@@ -905,3 +905,13 @@ The CloudFront WAF skip says plainly that it's the next milestone.
 
 The Makefile now uses `set -o pipefail`, falls back to the pinned Docker
 image, and fails if neither runs. A check that can't run must not pass.
+
+### The safer CI roles had been written but never applied
+
+Before re-applying the bootstrap, the plan said `21 to add, 0 to change,
+3 to destroy`. AWS still had the original single `github_terraform` role
+with `iam:*`, `ec2:*`, `s3:*` and `kms:*`. The three-role split (read-only
+plan, Environment-gated apply, push-only ECR) had existed in code for weeks,
+but only in code. Reviewing a plan instead of trusting the repo is how you find
+the gap between what's written and what's running. Applied 2026-12-06; a
+second plan reports no changes.
