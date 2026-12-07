@@ -915,3 +915,14 @@ plan, Environment-gated apply, push-only ECR) had existed in code for weeks,
 but only in code. Reviewing a plan instead of trusting the repo is how you find
 the gap between what's written and what's running. Applied 2026-12-06; a
 second plan reports no changes.
+
+### A trailing colon in an Environment name
+
+While creating the GitHub Environments by hand, one was saved as
+`prod-us-east-1:`. A read-only check of the repo settings via the API, run
+before any deploy, caught it. Left in place, the first prod apply would have
+presented `environment:prod-us-east-1:` in its OIDC token. The apply role
+trusts exact subjects, so STS would refuse with a generic AssumeRole error
+that doesn't name the mismatch. Manually created settings drift the same way
+code does. The fix is to verify them programmatically before relying on them,
+and in time to manage the Environments with Terraform's GitHub provider.
