@@ -47,6 +47,12 @@ variable "enable_anomaly_detection" {
   default     = true
 }
 
+variable "existing_anomaly_monitor_arn" {
+  description = "ARN of an AWS-services anomaly monitor the account already has. When set, no monitor is created and the subscription uses this one."
+  type        = string
+  default     = null
+}
+
 variable "anomaly_threshold_usd" {
   description = "Minimum unexpected spend, in dollars, worth an email."
   type        = number

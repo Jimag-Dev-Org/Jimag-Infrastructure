@@ -9,3 +9,7 @@ owner            = "platform"
 # or prod was left up.
 monthly_budget_usd = 65
 daily_budget_usd   = 25
+
+# AWS created Default-Services-Monitor in this account in 2023, and only one
+# AWS-services monitor is allowed. Subscribe to it instead of creating another.
+existing_cost_anomaly_monitor_id = "76c5bc01-8052-4304-91b4-599856b607c5"

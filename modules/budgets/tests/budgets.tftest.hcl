@@ -81,3 +81,21 @@ run "no_recipients_is_rejected" {
 
   expect_failures = [var.alert_emails]
 }
+
+run "uses_an_existing_monitor_when_given" {
+  command = plan
+
+  variables {
+    existing_anomaly_monitor_arn = "arn:aws:ce::123456789012:anomalymonitor/00000000-0000-0000-0000-000000000000"
+  }
+
+  assert {
+    condition     = length(aws_ce_anomaly_monitor.services) == 0
+    error_message = "A second monitor would be created despite an existing one."
+  }
+
+  assert {
+    condition     = one(aws_ce_anomaly_subscription.email[0].monitor_arn_list) == "arn:aws:ce::123456789012:anomalymonitor/00000000-0000-0000-0000-000000000000"
+    error_message = "The subscription does not watch the existing monitor."
+  }
+}
