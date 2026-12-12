@@ -13,11 +13,18 @@
 crash.log
 crash.*.log
 
-# Local variable files (usually contain secrets)
+# Local variable files. Ignored by default in case someone keeps personal
+# overrides in one.
 *.tfvars
 *.tfvars.json
 *.auto.tfvars
 *.auto.tfvars.json
+
+# ...except each root's terraform.tfvars, which IS the environment definition
+# and must reach CI. It holds no secrets by design (ADR 0002): secrets live in
+# Secrets Manager and are referenced by name. Ignoring it made every CI plan
+# fail with "No value for required variable".
+!terraform.tfvars
 
 # Do NOT ignore .terraform.lock.hcl – commit that file
 # (it pins provider versions and is important for reproducible runs)
@@ -37,3 +44,5 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+# Personal, machine-local assistant instructions
+*.local.md
