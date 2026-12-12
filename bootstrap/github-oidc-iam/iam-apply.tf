@@ -318,6 +318,9 @@ data "aws_iam_policy_document" "tf_apply_dns" {
       "route53:ChangeResourceRecordSets",
       "route53:ListResourceRecordSets",
       "route53:GetHostedZone",
+      # The aws_route53_zone data source reads the zone's tags as part of
+      # every lookup, so a read-only reference still needs this.
+      "route53:ListTagsForResource",
     ]
     resources = ["arn:aws:route53:::hostedzone/${var.hosted_zone_id}"]
   }
