@@ -98,7 +98,7 @@ validate:
 
 lint:
 	@echo "==> tflint"
-	@tflint --init --config=$(CURDIR_ABS)/.tflint.hcl >/dev/null 2>&1 || true
+	@tflint --init --config=$(CURDIR_ABS)/.tflint.hcl
 	@TFLINT_CONFIG_FILE=$(CURDIR_ABS)/.tflint.hcl tflint --recursive --no-color
 
 scan:

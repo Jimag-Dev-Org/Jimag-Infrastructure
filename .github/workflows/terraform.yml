@@ -70,7 +70,11 @@ jobs:
       - run: make fmt
       - run: make drift
       - run: make validate
+      # tflint downloads its AWS ruleset from GitHub Releases. Without a token
+      # the download shares the runner IP's anonymous rate limit and fails.
       - run: make lint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: make scan
       - run: make test
 
