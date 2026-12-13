@@ -1074,3 +1074,32 @@ Setting the key you want does not stop it creating one you don't.
   outside `jimag-*`, so CreateRole was refused. Named `jimag-<env>-eks-node`.
 - Karpenter's SQS queue and EventBridge rules had no grants at all. Added,
   scoped to `jimag-*`.
+
+### `-replace` on the EKS cluster: "Cluster already exists"
+
+To move the cluster onto the right key, `terraform apply -replace` on the
+cluster failed with `ResourceInUseException: Cluster already exists`. Something
+depending on the cluster inside the EKS module uses `create_before_destroy`,
+and Terraform applies that rule to everything it depends on too. So it tried
+to create the new cluster before deleting the old one, and cluster names are
+unique. Nothing had been destroyed: state and the live cluster were unchanged.
+
+**Fix:** two steps. `terraform destroy -target` on the cluster (13 resources,
+only the cluster and what hangs off it), then a normal `terraform apply`.
+Renaming the cluster would also have worked, but the name is read by
+Karpenter, the identity layer, the GitOps node class and `aws eks get-token`.
+
+**Lesson:** before assuming a failed apply broke something, compare state and
+the real resource. Here the failure happened before any change.
+
+### A parameter nobody published
+
+```
+reading SSM Parameter (/jimag-dev/observability/log-group-arn): couldn't find resource
+```
+
+The identity layer reads the workload log group ARN to scope the Fluent Bit
+role. The network layer creates that log group but never published its ARN.
+Every parameter a layer reads must be written by an earlier one, and nothing
+checked that. A one-line loop over each layer's `aws_ssm_parameter` names
+against the account found this was the only gap.
