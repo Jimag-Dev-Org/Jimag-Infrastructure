@@ -218,7 +218,7 @@ data "aws_iam_policy_document" "tf_apply_identity" {
     condition {
       test     = "StringEquals"
       variable = "iam:PermissionsBoundary"
-      values   = [local.boundary_arn]
+      values   = [local.boundary_arn, local.platform_boundary_arn]
     }
   }
 

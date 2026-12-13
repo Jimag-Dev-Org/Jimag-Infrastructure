@@ -37,26 +37,29 @@ data "aws_ssm_parameter" "db_instance_arn" {
   name = "/${var.name_prefix}/inventory/db/instance-arn"
 }
 
+# SSM values are wrapped in nonsensitive(): the parameters are SecureString as a
+# blanket policy, but IDs and ARNs are not secrets, and Terraform refuses to
+# key for_each or count on anything marked sensitive.
 module "identity" {
   source = "../../../../modules/identity"
 
   name_prefix              = var.name_prefix
-  cluster_name             = data.aws_ssm_parameter.cluster_name.value
-  oidc_provider_arn        = data.aws_ssm_parameter.oidc_provider_arn.value
-  oidc_issuer_url          = data.aws_ssm_parameter.oidc_issuer_url.value
-  permissions_boundary_arn = data.aws_ssm_parameter.workload_boundary_arn.value
+  cluster_name             = nonsensitive(data.aws_ssm_parameter.cluster_name.value)
+  oidc_provider_arn        = nonsensitive(data.aws_ssm_parameter.oidc_provider_arn.value)
+  oidc_issuer_url          = nonsensitive(data.aws_ssm_parameter.oidc_issuer_url.value)
+  permissions_boundary_arn = nonsensitive(data.aws_ssm_parameter.workload_boundary_arn.value)
 
-  images_bucket_arn      = data.aws_ssm_parameter.images_bucket_arn.value
-  db_instance_arn        = data.aws_ssm_parameter.db_instance_arn.value
+  images_bucket_arn      = nonsensitive(data.aws_ssm_parameter.images_bucket_arn.value)
+  db_instance_arn        = nonsensitive(data.aws_ssm_parameter.db_instance_arn.value)
   ssm_parameter_prefix   = "/${var.name_prefix}"
-  workload_log_group_arn = data.aws_ssm_parameter.workload_log_group_arn.value
-  kms_key_arn            = data.aws_ssm_parameter.kms_key_arn.value
+  workload_log_group_arn = nonsensitive(data.aws_ssm_parameter.workload_log_group_arn.value)
+  kms_key_arn            = nonsensitive(data.aws_ssm_parameter.kms_key_arn.value)
 
   enable_alb_controller = var.enable_alb_controller
 
   # The apply role only. The plan role is reachable from a pull request, and
   # cluster read access includes reading every Secret.
-  cluster_admin_principal_arns = [data.aws_ssm_parameter.ci_apply_role_arn.value]
+  cluster_admin_principal_arns = [nonsensitive(data.aws_ssm_parameter.ci_apply_role_arn.value)]
 }
 
 # Published so the GitOps repository can annotate ServiceAccounts without
