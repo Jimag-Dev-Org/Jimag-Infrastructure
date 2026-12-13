@@ -80,6 +80,28 @@ data "aws_iam_policy_document" "tf_apply_core" {
     actions   = ["ssm:GetParameter", "ssm:GetParameters"]
     resources = ["arn:aws:ssm:*::parameter/aws/service/eks/*"]
   }
+
+  # The alarm topic (modules/observability). Topics have ARNs before they
+  # exist, so this is confined to the platform's own name prefix.
+  statement {
+    sid    = "ManagePlatformAlarmTopics"
+    effect = "Allow"
+    actions = [
+      "sns:CreateTopic",
+      "sns:DeleteTopic",
+      "sns:GetTopicAttributes",
+      "sns:SetTopicAttributes",
+      "sns:Subscribe",
+      "sns:Unsubscribe",
+      "sns:GetSubscriptionAttributes",
+      "sns:SetSubscriptionAttributes",
+      "sns:ListSubscriptionsByTopic",
+      "sns:ListTagsForResource",
+      "sns:TagResource",
+      "sns:UntagResource",
+    ]
+    resources = ["arn:aws:sns:*:${local.account_id}:${local.prefix}-*"]
+  }
 }
 
 resource "aws_iam_role_policy" "tf_apply_core" {

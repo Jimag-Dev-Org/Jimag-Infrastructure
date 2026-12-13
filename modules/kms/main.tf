@@ -15,6 +15,7 @@ resource "aws_kms_alias" "this" {
 }
 
 data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
 
 data "aws_iam_policy_document" "key" {
   #checkov:skip=CKV_AWS_356:A KMS key policy is attached to one key and Resource "*" means that key and nothing else. There is no narrower form the API accepts.
@@ -159,6 +160,60 @@ data "aws_iam_policy_document" "key" {
         test     = "ArnLike"
         variable = "aws:SourceArn"
         values   = ["arn:aws:cloudfront::${data.aws_caller_identity.current.account_id}:distribution/*"]
+      }
+    }
+  }
+
+  # CloudWatch Logs calls KMS as its own service principal, not through
+  # kms:ViaService, so the statement above never matches it. Without this,
+  # creating an encrypted log group fails with "KMS key does not exist or is
+  # not allowed". The encryption-context condition limits it to log groups in
+  # this account and region.
+  dynamic "statement" {
+    for_each = var.allow_cloudwatch_logs ? [1] : []
+    content {
+      sid    = "AllowCloudWatchLogs"
+      effect = "Allow"
+      principals {
+        type        = "Service"
+        identifiers = ["logs.${data.aws_region.current.region}.amazonaws.com"]
+      }
+      actions = [
+        "kms:Encrypt*",
+        "kms:Decrypt*",
+        "kms:ReEncrypt*",
+        "kms:GenerateDataKey*",
+        "kms:Describe*",
+      ]
+      resources = ["*"]
+
+      condition {
+        test     = "ArnLike"
+        variable = "kms:EncryptionContext:aws:logs:arn"
+        values   = ["arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:*"]
+      }
+    }
+  }
+
+  # CloudWatch alarms publishing to a KMS-encrypted SNS topic also act as their
+  # own service principal. Without this the topic exists but alarm
+  # notifications are silently dropped.
+  dynamic "statement" {
+    for_each = var.allow_cloudwatch_alarms ? [1] : []
+    content {
+      sid    = "AllowCloudWatchAlarmsToEncryptedSns"
+      effect = "Allow"
+      principals {
+        type        = "Service"
+        identifiers = ["cloudwatch.amazonaws.com"]
+      }
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]
+      resources = ["*"]
+
+      condition {
+        test     = "StringEquals"
+        variable = "aws:SourceAccount"
+        values   = [data.aws_caller_identity.current.account_id]
       }
     }
   }

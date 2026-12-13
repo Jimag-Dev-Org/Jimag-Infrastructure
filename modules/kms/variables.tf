@@ -53,3 +53,15 @@ variable "allow_cloudfront_decrypt" {
   type        = bool
   default     = false
 }
+
+variable "allow_cloudwatch_logs" {
+  description = "Let CloudWatch Logs encrypt log groups in this account and region with this key. Required for any log group that sets kms_key_id."
+  type        = bool
+  default     = false
+}
+
+variable "allow_cloudwatch_alarms" {
+  description = "Let CloudWatch alarms publish to SNS topics encrypted with this key."
+  type        = bool
+  default     = false
+}

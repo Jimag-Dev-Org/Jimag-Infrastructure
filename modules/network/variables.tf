@@ -110,3 +110,9 @@ variable "s3_endpoint_external_bucket_arns" {
   type        = list(string)
   default     = []
 }
+
+variable "permissions_boundary_arn" {
+  description = "Permissions boundary for the flow-logs role. CI can only create roles that carry the workload boundary, so this must be set when Terraform runs as the apply role."
+  type        = string
+  default     = null
+}

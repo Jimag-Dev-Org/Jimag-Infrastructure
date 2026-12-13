@@ -9,6 +9,10 @@ data "aws_ssm_parameter" "ci_apply_role_arn" {
   name = "/jimag/iam/ci-apply-role-arn"
 }
 
+data "aws_ssm_parameter" "workload_boundary_arn" {
+  name = "/jimag/iam/workload-boundary-arn"
+}
+
 module "kms" {
   source = "../../../../modules/kms"
 
@@ -20,7 +24,6 @@ module "kms" {
     "rds.${var.aws_region}.amazonaws.com",
     "s3.${var.aws_region}.amazonaws.com",
     "ecr.${var.aws_region}.amazonaws.com",
-    "logs.${var.aws_region}.amazonaws.com",
     "eks.${var.aws_region}.amazonaws.com",
   ]
 
@@ -30,6 +33,10 @@ module "kms" {
   # The images bucket is SSE-KMS and served through CloudFront OAC, which needs
   # its own decrypt grant on the key. See modules/kms.
   allow_cloudfront_decrypt = true
+
+  # Flow-log and workload log groups, and the encrypted alarm topic.
+  allow_cloudwatch_logs   = true
+  allow_cloudwatch_alarms = true
 }
 
 module "network" {
@@ -50,6 +57,8 @@ module "network" {
   enable_flow_logs        = var.enable_flow_logs
   flow_log_retention_days = var.flow_log_retention_days
   kms_key_arn             = module.kms.key_arn
+
+  permissions_boundary_arn = data.aws_ssm_parameter.workload_boundary_arn.value
 }
 
 # ACM is regional, so each production region validates its own certificate
