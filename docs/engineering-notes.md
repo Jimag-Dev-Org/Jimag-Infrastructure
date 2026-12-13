@@ -1019,3 +1019,32 @@ true`: AWS would patch the minor and the next apply would try to undo it.
 and let AWS apply minor patches in the maintenance window. Major upgrades stay
 deliberate because they change the variable. 17 matches the version the
 inventory service is tested against.
+
+### A guardrail that also blocked reading
+
+```
+not authorized to perform: iam:GetRole on resource: role jimag-gha-tf-apply
+with an explicit deny in an identity-based policy: jimag-ci-guardrails
+```
+
+`DenySelfModification` denied `iam:*` on the CI roles, which included reading
+them. The EKS module calls `iam:GetRole` on the current session to give the
+cluster creator admin access. The deny now lists write actions only. An
+explicit Deny can't be overridden by any Allow, so it has to be exactly as
+wide as the risk and no wider.
+
+### One boundary was not enough
+
+The EKS cluster role, node role and Karpenter roles were given the workload
+boundary, which allows S3, secrets and logs. A plan cannot show this, but
+under it the VPC CNI could not attach network interfaces (nodes never Ready)
+and Karpenter could not call `RunInstances` or create instance profiles. The
+apply would have gone green and the cluster would have had no usable nodes.
+
+**Fix:** a second boundary, `jimag-platform-boundary`, for roles that run the
+platform: compute and networking allowed, IAM still denied apart from the
+instance profiles Karpenter manages and `PassRole` on `jimag-*` roles.
+`iam:CreateRole` accepts either boundary and nothing else.
+
+**Lesson:** a green plan says the API calls are valid, not that the result
+works. For IAM, ask what each role does at runtime.

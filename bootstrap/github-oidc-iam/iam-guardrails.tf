@@ -60,11 +60,25 @@ data "aws_iam_policy_document" "ci_guardrails" {
 
   # CI must not be able to widen its own trust policy or permissions. These
   # three roles are managed deliberately, not by a pipeline.
+  #
+  # Writes only. Reading its own role is harmless and required: the EKS module
+  # calls iam:GetRole on the current session to grant the cluster creator
+  # admin access. An iam:* deny broke that.
   statement {
     sid    = "DenySelfModification"
     effect = "Deny"
     actions = [
-      "iam:*",
+      "iam:Create*",
+      "iam:Delete*",
+      "iam:Update*",
+      "iam:Put*",
+      "iam:Attach*",
+      "iam:Detach*",
+      "iam:Tag*",
+      "iam:Untag*",
+      "iam:Add*",
+      "iam:Remove*",
+      "iam:PassRole",
     ]
     resources = [
       local.role_arn_plan,

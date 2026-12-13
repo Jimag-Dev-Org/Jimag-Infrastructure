@@ -12,19 +12,24 @@ data "aws_ssm_parameter" "private_subnets" {
   name = "/${var.name_prefix}/network/private-subnets"
 }
 
-data "aws_ssm_parameter" "workload_boundary_arn" {
-  name = "/jimag/iam/workload-boundary-arn"
+# Cluster, node and Karpenter roles carry the platform boundary: they need
+# compute and networking, which the workload boundary rightly does not allow.
+data "aws_ssm_parameter" "platform_boundary_arn" {
+  name = "/jimag/iam/platform-boundary-arn"
 }
 
+# SSM values are wrapped in nonsensitive(): the parameters are SecureString as a
+# blanket policy, but IDs and ARNs are not secrets, and Terraform refuses to
+# key for_each or count on anything marked sensitive.
 module "platform" {
   source = "../../../../modules/platform"
 
   name_prefix              = var.name_prefix
   kubernetes_version       = var.kubernetes_version
-  vpc_id                   = data.aws_ssm_parameter.vpc_id.value
-  private_subnet_ids       = split(",", data.aws_ssm_parameter.private_subnets.value)
-  kms_key_arn              = data.aws_ssm_parameter.kms_key_arn.value
-  permissions_boundary_arn = data.aws_ssm_parameter.workload_boundary_arn.value
+  vpc_id                   = nonsensitive(data.aws_ssm_parameter.vpc_id.value)
+  private_subnet_ids       = split(",", nonsensitive(data.aws_ssm_parameter.private_subnets.value))
+  kms_key_arn              = nonsensitive(data.aws_ssm_parameter.kms_key_arn.value)
+  permissions_boundary_arn = nonsensitive(data.aws_ssm_parameter.platform_boundary_arn.value)
 
   endpoint_public_access       = var.endpoint_public_access
   endpoint_public_access_cidrs = var.endpoint_public_access_cidrs
@@ -48,7 +53,7 @@ module "karpenter" {
   cluster_name             = module.platform.cluster_name
   oidc_provider_arn        = module.platform.oidc_provider_arn
   oidc_issuer_url          = module.platform.oidc_issuer_url
-  permissions_boundary_arn = data.aws_ssm_parameter.workload_boundary_arn.value
+  permissions_boundary_arn = nonsensitive(data.aws_ssm_parameter.platform_boundary_arn.value)
 }
 
 resource "aws_ssm_parameter" "karpenter" {

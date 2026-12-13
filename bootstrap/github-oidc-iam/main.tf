@@ -66,6 +66,9 @@ locals {
   role_name_ecr   = "${var.resource_prefix}-gha-ecr-push"
   boundary_name   = "${var.resource_prefix}-workload-boundary"
 
+  platform_boundary_name = "${var.resource_prefix}-platform-boundary"
+  platform_boundary_arn  = "arn:aws:iam::${local.account_id}:policy/${local.platform_boundary_name}"
+
   role_arn_plan  = "arn:aws:iam::${local.account_id}:role/${local.role_name_plan}"
   role_arn_apply = "arn:aws:iam::${local.account_id}:role/${local.role_name_apply}"
   role_arn_ecr   = "arn:aws:iam::${local.account_id}:role/${local.role_name_ecr}"
