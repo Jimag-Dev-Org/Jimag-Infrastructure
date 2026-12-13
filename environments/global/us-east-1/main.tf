@@ -36,5 +36,13 @@ module "budgets" {
   monthly_limit_usd = var.monthly_budget_usd
   daily_limit_usd   = var.daily_budget_usd
 
-  enable_anomaly_detection = var.enable_cost_anomaly_monitor
+  enable_anomaly_detection     = var.enable_cost_anomaly_monitor
+  existing_anomaly_monitor_arn = local.existing_anomaly_monitor_arn
+}
+
+data "aws_partition" "current" {}
+
+locals {
+  # Built from the monitor's ID so the account ID stays out of the repository.
+  existing_anomaly_monitor_arn = var.existing_cost_anomaly_monitor_id == null ? null : "arn:${data.aws_partition.current.partition}:ce::${data.aws_caller_identity.current.account_id}:anomalymonitor/${var.existing_cost_anomaly_monitor_id}"
 }

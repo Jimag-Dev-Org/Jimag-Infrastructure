@@ -38,6 +38,12 @@ variable "enable_cost_anomaly_monitor" {
   default     = true
 }
 
+variable "existing_cost_anomaly_monitor_id" {
+  description = "ID (the part after anomalymonitor/) of the account's existing AWS-services anomaly monitor, if AWS already created one. null creates a new monitor."
+  type        = string
+  default     = null
+}
+
 variable "ecr_repository_names" {
   description = "Shared image repositories, created as jimag-<name>."
   type        = list(string)

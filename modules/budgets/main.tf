@@ -58,11 +58,11 @@ resource "aws_budgets_budget" "daily" {
 # service and flags a jump, e.g. NAT data processing tripling, even when the
 # total is still under budget. Free.
 #
-# An account gets one AWS-services monitor. Newer accounts may already have a
-# default one, and creating a second fails; set enable_anomaly_detection = false
-# and subscribe to the existing monitor in the console instead.
+# An account gets one AWS-services monitor, and AWS creates a default one in
+# many accounts. Creating a second fails, so when one exists pass its ARN and
+# only the subscription (threshold and recipients) is managed here.
 resource "aws_ce_anomaly_monitor" "services" {
-  count = var.enable_anomaly_detection ? 1 : 0
+  count = var.enable_anomaly_detection && var.existing_anomaly_monitor_arn == null ? 1 : 0
 
   name              = "${var.name_prefix}-services"
   monitor_type      = "DIMENSIONAL"
@@ -74,7 +74,7 @@ resource "aws_ce_anomaly_subscription" "email" {
 
   name             = "${var.name_prefix}-anomalies"
   frequency        = "DAILY" # email subscribers can't use IMMEDIATE; that needs SNS
-  monitor_arn_list = [aws_ce_anomaly_monitor.services[0].arn]
+  monitor_arn_list = [coalesce(var.existing_anomaly_monitor_arn, one(aws_ce_anomaly_monitor.services[*].arn))]
 
   # Ignore anomalies smaller than this many dollars of unexpected spend.
   threshold_expression {
