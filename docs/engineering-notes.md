@@ -1048,3 +1048,29 @@ instance profiles Karpenter manages and `PassRole` on `jimag-*` roles.
 
 **Lesson:** a green plan says the API calls are valid, not that the result
 works. For IAM, ask what each role does at runtime.
+
+### The EKS module made its own KMS key
+
+```
+not authorized to perform: kms:CreateAlias on resource: alias/eks/jimag-dev-eks
+```
+
+`encryption_config.provider_key_arn` was set to the environment key, but the
+EKS module (v21) also defaults to `create_kms_key = true`, and created and
+used its own key. The alias it tried to create was outside the `jimag-*`
+namespace the apply role may touch. The cluster came up encrypted with the
+module's key, not ours.
+
+**Fix:** `create_kms_key = false`. EKS cannot change a cluster's secrets
+encryption key after creation, so the existing dev cluster (no nodes, no
+workloads yet) was replaced once with `terraform apply -replace`.
+
+**Lesson:** read a community module's defaults, not just the inputs you set.
+Setting the key you want does not stop it creating one you don't.
+
+### More names and services outside the apply role
+
+- The managed node group role defaulted to `default-eks-node-group-*`,
+  outside `jimag-*`, so CreateRole was refused. Named `jimag-<env>-eks-node`.
+- Karpenter's SQS queue and EventBridge rules had no grants at all. Added,
+  scoped to `jimag-*`.

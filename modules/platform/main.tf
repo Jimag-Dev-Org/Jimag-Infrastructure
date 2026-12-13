@@ -29,6 +29,11 @@ module "eks" {
     resources        = ["secrets"]
   }
 
+  # The module creates its own key unless told not to. We already pass the
+  # environment key above; a second one costs $1/month and needs alias
+  # permissions outside the jimag-* namespace.
+  create_kms_key = false
+
   enabled_log_types                      = var.control_plane_log_types
   cloudwatch_log_group_retention_in_days = var.control_plane_log_retention_days
 
@@ -57,6 +62,11 @@ module "eks" {
       subnet_ids = var.private_subnet_ids
 
       iam_role_permissions_boundary = var.permissions_boundary_arn
+
+      # The module's default name (default-eks-node-group-*) falls outside the
+      # jimag-* prefix the apply role may create roles under.
+      iam_role_name            = "${var.name_prefix}-eks-node"
+      iam_role_use_name_prefix = false
 
       # Pulls happen through the node role; workloads use IRSA for everything
       # else.

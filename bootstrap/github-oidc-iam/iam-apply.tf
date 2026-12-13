@@ -81,6 +81,22 @@ data "aws_iam_policy_document" "tf_apply_core" {
     resources = ["arn:aws:ssm:*::parameter/aws/service/eks/*"]
   }
 
+  # Karpenter's interruption queue and the EventBridge rules that feed it
+  # (modules/karpenter).
+  statement {
+    sid       = "ManagePlatformQueues"
+    effect    = "Allow"
+    actions   = ["sqs:*"]
+    resources = ["arn:aws:sqs:*:${local.account_id}:${local.prefix}-*"]
+  }
+
+  statement {
+    sid       = "ManagePlatformEventRules"
+    effect    = "Allow"
+    actions   = ["events:*"]
+    resources = ["arn:aws:events:*:${local.account_id}:rule/${local.prefix}-*"]
+  }
+
   # The alarm topic (modules/observability). Topics have ARNs before they
   # exist, so this is confined to the platform's own name prefix.
   statement {
