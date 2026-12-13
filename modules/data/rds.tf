@@ -95,8 +95,9 @@ data "aws_iam_policy_document" "rds_monitoring_assume" {
 resource "aws_iam_role" "rds_monitoring" {
   count = var.db_monitoring_interval > 0 ? 1 : 0
 
-  name               = "${var.name_prefix}-rds-monitoring"
-  assume_role_policy = data.aws_iam_policy_document.rds_monitoring_assume[0].json
+  name                 = "${var.name_prefix}-rds-monitoring"
+  assume_role_policy   = data.aws_iam_policy_document.rds_monitoring_assume[0].json
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy_attachment" "rds_monitoring" {

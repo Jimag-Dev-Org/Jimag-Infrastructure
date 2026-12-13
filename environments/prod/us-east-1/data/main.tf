@@ -8,6 +8,10 @@ data "aws_ssm_parameter" "kms_key_arn" {
   name = "/${var.name_prefix}/kms/key-arn"
 }
 
+data "aws_ssm_parameter" "workload_boundary_arn" {
+  name = "/jimag/iam/workload-boundary-arn"
+}
+
 data "aws_ssm_parameter" "vpc_id" {
   name = "/${var.name_prefix}/network/vpc-id"
 }
@@ -54,9 +58,13 @@ module "data" {
   vpc_id             = data.aws_ssm_parameter.vpc_id.value
   private_subnet_ids = split(",", data.aws_ssm_parameter.private_subnets.value)
 
+  permissions_boundary_arn = data.aws_ssm_parameter.workload_boundary_arn.value
+
   # Derived, never a literal. A hardcoded CIDR here silently stops matching the
   # moment the VPC range changes.
-  database_client_cidrs = [data.aws_ssm_parameter.vpc_cidr.value]
+  # nonsensitive: the parameter is a SecureString, but a VPC range is not a
+  # secret, and for_each cannot key on a sensitive value.
+  database_client_cidrs = [nonsensitive(data.aws_ssm_parameter.vpc_cidr.value)]
 
   db_instance_class          = var.db_instance_class
   db_allocated_storage       = var.db_allocated_storage
@@ -70,6 +78,7 @@ module "data" {
   ecr_repository_names        = var.ecr_repository_names
 
   # Bucket policy grants read to this distribution only.
+  enable_cloudfront_access    = var.images_domain_name != null
   cloudfront_distribution_arn = var.images_domain_name == null ? null : module.cdn[0].distribution_arn
 
   # Cross-region replication is configured only in the primary region. DR may

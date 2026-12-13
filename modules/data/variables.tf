@@ -144,6 +144,17 @@ variable "ecr_repository_names" {
   default     = []
 }
 
+variable "enable_cloudfront_access" {
+  description = <<-EOT
+    Grant cloudfront_distribution_arn read access to the bucket.
+
+    A separate flag because the distribution ARN is unknown until the CDN is
+    created, and count must be known at plan time.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "cloudfront_distribution_arn" {
   description = <<-EOT
     Distribution allowed to read objects, or null.
@@ -185,6 +196,12 @@ variable "replicate_images_to_bucket_arn" {
 
 variable "replication_destination_kms_key_arn" {
   description = "CMK in the destination region for replicated objects. Required when replication is enabled — KMS keys are regional."
+  type        = string
+  default     = null
+}
+
+variable "permissions_boundary_arn" {
+  description = "Permissions boundary for the RDS monitoring and S3 replication roles. CI can only create roles that carry the workload boundary."
   type        = string
   default     = null
 }
