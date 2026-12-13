@@ -47,6 +47,55 @@ data "aws_iam_policy_document" "workload_boundary" {
     }
   }
 
+  # AWS service roles the platform creates: RDS enhanced monitoring writes OS
+  # metrics to its own RDSOSMetrics log group, and S3 replication copies image
+  # versions to the DR bucket. Each action is what that service's role needs
+  # and nothing more; the role's own policy narrows it further.
+  statement {
+    sid    = "RdsEnhancedMonitoringLogs"
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogGroup",
+      "logs:PutRetentionPolicy",
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+      "logs:DescribeLogStreams",
+      "logs:GetLogEvents",
+    ]
+    resources = [
+      "arn:aws:logs:*:*:log-group:RDS*",
+      "arn:aws:logs:*:*:log-group:RDS*:log-stream:*",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = var.allowed_regions
+    }
+  }
+
+  statement {
+    sid    = "S3ReplicationToDrBucket"
+    effect = "Allow"
+    actions = [
+      "s3:GetReplicationConfiguration",
+      "s3:GetObjectVersionForReplication",
+      "s3:GetObjectVersionAcl",
+      "s3:GetObjectVersionTagging",
+      "s3:ReplicateObject",
+      "s3:ReplicateDelete",
+      "s3:ReplicateTags",
+      "kms:Encrypt",
+    ]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = var.allowed_regions
+    }
+  }
+
   # A workload role may read its own identity and nothing else in IAM. It can
   # never create, attach, or assume its way anywhere.
   statement {

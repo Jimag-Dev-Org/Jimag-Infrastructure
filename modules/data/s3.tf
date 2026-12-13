@@ -116,7 +116,7 @@ data "aws_iam_policy_document" "images" {
 # to one distribution, so another account's CloudFront cannot use this bucket as
 # an origin.
 data "aws_iam_policy_document" "images_cloudfront" {
-  count = var.cloudfront_distribution_arn == null ? 0 : 1
+  count = var.enable_cloudfront_access ? 1 : 0
 
   source_policy_documents = [data.aws_iam_policy_document.images.json]
 
@@ -145,7 +145,7 @@ resource "aws_s3_bucket_policy" "images" {
 
   # One policy per bucket. When CloudFront is in play its statement is merged
   # into the TLS-enforcing document rather than replacing it.
-  policy = var.cloudfront_distribution_arn == null ? data.aws_iam_policy_document.images.json : data.aws_iam_policy_document.images_cloudfront[0].json
+  policy = var.enable_cloudfront_access ? data.aws_iam_policy_document.images_cloudfront[0].json : data.aws_iam_policy_document.images.json
 
   # Must exist first, or S3 may reject the policy as public.
   depends_on = [aws_s3_bucket_public_access_block.images]
@@ -219,8 +219,9 @@ data "aws_iam_policy_document" "replication" {
 resource "aws_iam_role" "replication" {
   count = local.replication_enabled ? 1 : 0
 
-  name               = "${var.name_prefix}-s3-replication"
-  assume_role_policy = data.aws_iam_policy_document.replication_assume[0].json
+  name                 = "${var.name_prefix}-s3-replication"
+  assume_role_policy   = data.aws_iam_policy_document.replication_assume[0].json
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy" "replication" {
