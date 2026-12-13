@@ -40,8 +40,12 @@ env:
 jobs:
   # Runs without AWS credentials and costs nothing. Identical to `make check`
   # locally, so CI cannot disagree with a developer's machine.
+  # Gates the pull request only. Branch protection makes this a required
+  # check, so every commit on main has already passed it; repeating it before
+  # each apply would add minutes and prove nothing new.
   check:
     name: check (no credentials)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,10 +126,9 @@ jobs:
 
   apply:
     name: apply (Environment-gated)
-    needs: [check]
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      github.event_name == 'workflow_dispatch'
+    # Only main is applied, and main only accepts commits that passed check on
+    # their pull request. A manual run from any other branch is skipped.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     # The OIDC subject becomes repo:<org>/<repo>:environment:<name>, which is
     # what the apply role trusts. A required reviewer on the Environment
