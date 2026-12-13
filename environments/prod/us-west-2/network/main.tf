@@ -98,6 +98,9 @@ locals {
       "/${var.name_prefix}/network/vpc-cidr"        = module.network.vpc_cidr_block
       "/${var.name_prefix}/network/private-subnets" = join(",", module.network.private_subnet_ids)
       "/${var.name_prefix}/network/public-subnets"  = join(",", module.network.public_subnet_ids)
+
+      # Read by the identity layer to scope the Fluent Bit role to this group.
+      "/${var.name_prefix}/observability/log-group-arn" = module.observability.workload_log_group_arn
     },
     var.enable_acm_certificate ? {
       "/${var.name_prefix}/acm/certificate-arn" = module.certificate[0].certificate_arn
