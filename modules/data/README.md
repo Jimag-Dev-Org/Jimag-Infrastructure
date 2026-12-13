@@ -32,7 +32,7 @@ Defaults are production-safe and relaxed per environment in `tfvars`:
 | Name | Default |
 |---|---|
 | `db_instance_class` | `db.t3.micro` |
-| `db_engine_version` | `16.10` |
+| `db_engine_version` | `17` (major only; AWS applies minor patches) |
 | `db_multi_az` | `true` |
 | `db_backup_retention_period` | `7` |
 | `db_deletion_protection` | `true` |

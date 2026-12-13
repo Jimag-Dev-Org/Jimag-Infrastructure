@@ -926,3 +926,96 @@ trusts exact subjects, so STS would refuse with a generic AssumeRole error
 that doesn't name the mismatch. Manually created settings drift the same way
 code does. The fix is to verify them programmatically before relying on them,
 and in time to manage the Environments with Terraform's GitHub provider.
+
+## First apply to AWS (December 2026)
+
+Each layer applied for the first time surfaced something no local check could.
+`validate` and `terraform test` prove the code is well formed; only a real
+account proves that AWS, IAM and the provider agree with it.
+
+### A pull request that never ran its checks
+
+PR #50 showed no checks at all, not even queued ones, so it could not be
+merged. The workflow's path filter matched the changed files and Actions was
+enabled. No check suite existed for the commit: GitHub had dropped the
+`pull_request` event. Closing and reopening the PR sent a new event and the
+run started in seconds.
+
+**Lesson:** a missing run and a failed run are different problems. A failed
+run points at the code; a run that never exists points at the event.
+
+### Cost anomaly monitor: "Limit exceeded"
+
+```
+CreateAnomalyMonitor: Limit exceeded on dimensional spend monitor creation
+```
+
+An account gets one AWS-services anomaly monitor, and AWS had already created a
+default one. The budgets module now takes `existing_anomaly_monitor_arn` and
+manages only the subscription when one exists.
+
+A related misunderstanding: Budgets and Cost Anomaly email subscribers get no
+confirmation email. Only SNS email subscriptions do. Silence after the apply
+was correct, and the recipients were verified with the CLI instead.
+
+### Encrypted log groups: "KMS key does not exist or is not allowed"
+
+The key policy listed `logs.<region>.amazonaws.com` under `kms:ViaService`.
+CloudWatch Logs doesn't use the key through a caller; it calls KMS as its own
+service principal. The key now has an explicit statement for that principal,
+limited by the `aws:logs:arn` encryption context to this account's log groups.
+CloudWatch alarms publishing to the encrypted SNS topic are the same case and
+got the same treatment, which would otherwise have dropped alarm emails
+without any error.
+
+### The permissions boundary refusing our own roles
+
+```
+not authorized to perform: iam:CreateRole on ... role/jimag-dev-vpc-flow-logs
+```
+
+The apply role may only create roles that carry the workload permissions
+boundary. That is the control that stops "can create a role" from meaning
+"can create an admin". The flow-logs role was created without it, so IAM
+refused. This was the guardrail working, not a missing permission.
+
+After fixing flow logs, every `aws_iam_role` in the modules was checked.
+`rds_monitoring` and the S3 replication role had the same gap. Both now carry
+the boundary, and the boundary gained exactly what those two AWS service roles
+need (RDS OS-metrics logs, S3 replication actions).
+
+**Lesson:** when one instance of a class of bug appears, search for the class.
+
+### SNS was never granted
+
+The apply role had no SNS permissions, so the alarm topic could not be
+created. Added, scoped to `jimag-*` topics. Bootstrap changes are applied
+locally by an administrator: CI cannot widen its own permissions.
+
+### Plan-time values in the data layer
+
+```
+Sensitive values ... cannot be used as for_each arguments
+The "count" value depends on resource attributes that cannot be determined until apply
+```
+
+- The VPC CIDR came from a `SecureString` parameter, so Terraform treated it as
+  secret and refused to key resources on it. A VPC range is not a secret; it is
+  unwrapped with `nonsensitive()`.
+- The CloudFront bucket grant counted on the distribution ARN, which does not
+  exist until the distribution is created. A boolean derived from
+  `images_domain_name`, known at plan time, now decides it.
+
+From here on, each layer is planned locally against the real account before
+pushing, which surfaced the `rds_monitoring` problem before CI did.
+
+### Postgres "Cannot find version 16.10"
+
+AWS retires RDS minor versions. The module pinned an exact minor, which was
+always going to break, and it also contradicted `auto_minor_version_upgrade =
+true`: AWS would patch the minor and the next apply would try to undo it.
+
+**Fix:** pin the major version only (`"17"`, enforced by a validation rule)
+and let AWS apply minor patches in the maintenance window. Major upgrades stay
+deliberate because they change the variable. 17 matches the version the
+inventory service is tested against.
