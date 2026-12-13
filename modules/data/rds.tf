@@ -41,8 +41,8 @@ resource "aws_vpc_security_group_ingress_rule" "postgres" {
 # connections, and backups and replication are AWS-internal.
 
 resource "aws_db_parameter_group" "this" {
-  name        = "${var.name_prefix}-inventory-pg16"
-  family      = "postgres16"
+  name        = "${var.name_prefix}-inventory-pg${var.db_engine_version}"
+  family      = "postgres${var.db_engine_version}"
   description = "Managed by Terraform for ${var.name_prefix}"
 
   # Turns "the app feels slow" into a list of queries.

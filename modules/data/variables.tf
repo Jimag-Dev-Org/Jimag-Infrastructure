@@ -53,9 +53,19 @@ variable "db_username" {
 }
 
 variable "db_engine_version" {
-  description = "Postgres version. Pin it: an unpinned minor version means an unplanned upgrade on some future apply."
+  description = <<-EOT
+    Postgres major version, e.g. "17". Major only: AWS retires minor versions,
+    so an exact minor pin eventually fails to create, and it fights
+    auto_minor_version_upgrade, which patches the minor during the maintenance
+    window. Major upgrades stay deliberate because they change this value.
+  EOT
   type        = string
-  default     = "16.10"
+  default     = "17"
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.db_engine_version))
+    error_message = "db_engine_version must be a major version only, e.g. \"17\"."
+  }
 }
 
 variable "db_instance_class" {
