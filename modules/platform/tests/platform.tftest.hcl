@@ -7,6 +7,15 @@
 
 mock_provider "aws" {}
 
+# The mock provider returns placeholder strings for policy documents, which IAM
+# role validation rejects as "not a JSON object".
+override_data {
+  target = data.aws_iam_policy_document.ebs_csi_assume
+  values = {
+    json = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"pods.eks.amazonaws.com\"},\"Action\":[\"sts:AssumeRole\",\"sts:TagSession\"]}]}"
+  }
+}
+
 override_module {
   target = module.eks
   outputs = {

@@ -207,10 +207,14 @@ run "apply_role_trusts_every_environment_the_workflow_can_target" {
 
   # ["true"], not ["on"]: yamldecode follows YAML 1.1, where a bare `on` key
   # is the boolean true.
+  # The destroy workflow runs in destroy-<env>, a separate Environment so a
+  # teardown needs its own approval. It is checked the same way: it once
+  # pointed at an Environment the role did not trust.
   assert {
-    condition = toset(var.apply_environments) == toset(
-      yamldecode(file("../../.github/workflows/terraform.yml"))["true"]["workflow_dispatch"]["inputs"]["environment"]["options"]
+    condition = toset(var.apply_environments) == setunion(
+      toset(yamldecode(file("../../.github/workflows/terraform.yml"))["true"]["workflow_dispatch"]["inputs"]["environment"]["options"]),
+      toset([for e in yamldecode(file("../../.github/workflows/infra-destroy-dev.yml"))["true"]["workflow_dispatch"]["inputs"]["environment"]["options"] : "destroy-${e}"]),
     )
-    error_message = "apply_environments and the workflow's environment choices differ. The apply role would refuse the missing ones."
+    error_message = "apply_environments must equal the apply workflow's environments plus destroy-<env> for each destroy workflow choice. The apply role would refuse the missing ones."
   }
 }
