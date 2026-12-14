@@ -42,10 +42,12 @@ variable "apply_environments" {
     the workflow runs on.
 
     Must match the workflow_dispatch choices in .github/workflows/terraform.yml
-    exactly; the OIDC subject carries the Environment name verbatim.
+    exactly; the OIDC subject carries the Environment name verbatim. destroy-dev
+    is the Environment infra-destroy-dev.yml runs in, gated separately from
+    applies so a teardown always needs its own approval.
   EOT
   type        = list(string)
-  default     = ["global", "dev", "prod-us-east-1", "prod-us-west-2"]
+  default     = ["global", "dev", "prod-us-east-1", "prod-us-west-2", "destroy-dev"]
 }
 
 variable "allowed_regions" {
