@@ -21,3 +21,15 @@ enable_acm_certificate = false
 # as a contrast to prod. The S3 endpoint lockdown is still on (module default)
 # so that if it blocks a registry, dev finds out before prod does.
 interface_endpoints = []
+
+# Public registries that serve image layers from S3 in this region. Pulls go
+# through the restricted S3 gateway endpoint, which refuses any bucket not
+# listed here (403 Forbidden on the layer download, ImagePullBackOff).
+#   quayio-production-s3            quay.io: ArgoCD, cert-manager, Prometheus
+#   prod-registry-k8s-io-us-east-1  registry.k8s.io: ingress-nginx, kube-state-metrics
+#   docker-images-prod              docker.io: Grafana
+s3_endpoint_external_bucket_arns = [
+  "arn:aws:s3:::quayio-production-s3/*",
+  "arn:aws:s3:::prod-registry-k8s-io-us-east-1/*",
+  "arn:aws:s3:::docker-images-prod/*",
+]

@@ -16,6 +16,10 @@ data "aws_iam_policy_document" "platform_boundary" {
     actions = [
       "ec2:*",
       "eks:*",
+      # A separate service from eks:*. The Pod Identity agent calls it with the
+      # node role to fetch credentials for pods; without it every Pod Identity
+      # association fails with AccessDenied.
+      "eks-auth:AssumeRoleForPodIdentity",
       "elasticloadbalancing:*",
       "autoscaling:*",
       "ecr:GetAuthorizationToken",
@@ -76,7 +80,12 @@ data "aws_iam_policy_document" "platform_boundary" {
       "iam:RemoveRoleFromInstanceProfile",
       "iam:ListInstanceProfiles",
     ]
-    resources = ["arn:aws:iam::${local.account_id}:instance-profile/${var.resource_prefix}-*"]
+    # Karpenter 1.x creates profiles under a path:
+    # instance-profile/karpenter/<region>/<cluster>/<nodeclass-uid>/<cluster>_<hash>
+    resources = [
+      "arn:aws:iam::${local.account_id}:instance-profile/${var.resource_prefix}-*",
+      "arn:aws:iam::${local.account_id}:instance-profile/karpenter/*",
+    ]
   }
 
   statement {

@@ -55,6 +55,9 @@ resource "aws_db_parameter_group" "this" {
   parameter {
     name  = "rds.force_ssl"
     value = "1"
+    # Static parameter: AWS records it as pending-reboot. Leaving the default
+    # (immediate) shows a change on every plan even though nothing differs.
+    apply_method = "pending-reboot"
   }
 
   parameter {

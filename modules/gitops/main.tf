@@ -112,10 +112,12 @@ resource "helm_release" "root_app" {
   chart      = "argocd-apps"
   version    = var.argocd_apps_chart_version
 
+  # argocd-apps 2.x takes a map keyed by Application name. The 1.x list form
+  # still renders, but names the Application after its index ("0"), which the
+  # API server rejects.
   values = [yamlencode({
-    applications = [
-      {
-        name      = "${var.name_prefix}-root"
+    applications = {
+      "${var.name_prefix}-root" = {
         namespace = helm_release.argocd.namespace
         # Deleting the root Application must not cascade into deleting every
         # application it manages.
@@ -136,9 +138,20 @@ resource "helm_release" "root_app" {
             selfHeal = true
           }
           syncOptions = ["CreateNamespace=true"]
+          # Resources whose CRD arrives with a child Application in an earlier
+          # wave fail on the first pass: ArgoCD does not wait for a child app
+          # to be healthy before the next wave. Retry until the CRDs exist.
+          retry = {
+            limit = 10
+            backoff = {
+              duration    = "30s"
+              factor      = 2
+              maxDuration = "5m"
+            }
+          }
         }
       }
-    ]
+    }
   })]
 
   depends_on = [helm_release.argocd]

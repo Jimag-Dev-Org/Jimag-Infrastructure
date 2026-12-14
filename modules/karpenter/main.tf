@@ -196,6 +196,8 @@ data "aws_iam_policy_document" "controller" {
       "ec2:DescribeSpotPriceHistory",
       "ec2:DescribeSubnets",
       "ec2:DescribeAvailabilityZones",
+      # Karpenter 1.6+ discovers On-Demand Capacity Reservations by default.
+      "ec2:DescribeCapacityReservations",
       "pricing:GetProducts",
       "eks:DescribeCluster",
     ]
@@ -266,6 +268,8 @@ data "aws_iam_policy_document" "controller" {
       "iam:TagInstanceProfile",
       "iam:AddRoleToInstanceProfile",
       "iam:RemoveRoleFromInstanceProfile",
+      # Garbage collection of profiles for deleted node classes.
+      "iam:ListInstanceProfiles",
     ]
     resources = ["arn:${local.partition}:iam::${local.account_id}:instance-profile/*"]
   }

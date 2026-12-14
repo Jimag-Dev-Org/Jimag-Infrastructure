@@ -107,3 +107,18 @@ compliance requirement appears.
 ## Not yet built
 
 - The first DR game day. `docs/dr/strategy.md` exists; it has never been run.
+- **VPC CNI prefix delegation.** A t3.medium holds 17 pods; with prefix
+  delegation, 110. Until then dev runs three system nodes instead of two.
+  Needs the nodes replaced, so it is its own change.
+- **Teardown is manual.** The destroy workflow does not yet remove what
+  Kubernetes created (Karpenter nodes, the ingress load balancer, EBS
+  volumes). Follow [runbooks/dev-teardown.md](runbooks/dev-teardown.md) first.
+  The next step is a pre-destroy job in the workflow.
+- **EBS volumes use `aws/ebs`, not the environment CMK.** Moving to the CMK
+  needs a key-policy grant for the EBS CSI role.
+- **ArgoCD reads Jimag-GitOps anonymously**, which only works while it is
+  public. For a private repository: a GitHub App with `contents: read`, its key
+  in Secrets Manager, and External Secrets rendering it as an ArgoCD repository
+  credential. No personal tokens, no credentials in Git or state.
+- **ArgoCD's initial admin password is still in use.** Replace with SSO (Dex)
+  and delete `argocd-initial-admin-secret`.

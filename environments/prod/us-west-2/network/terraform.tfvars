@@ -26,3 +26,12 @@ certificate_alternative_names = ["www.jimagcars.com"]
 # images or join the cluster. See docs/dr/strategy.md step 3.
 enable_nat_gateway  = false
 interface_endpoints = []
+
+# Public registries that serve image layers from S3 in this region. Pulls go
+# through the restricted S3 gateway endpoint, which refuses any bucket not
+# listed here (403 Forbidden, ImagePullBackOff). quay.io's bucket is in
+# us-east-1, so it leaves through NAT and needs no entry here.
+#   prod-registry-k8s-io-us-west-2  registry.k8s.io: ingress-nginx, kube-state-metrics
+s3_endpoint_external_bucket_arns = [
+  "arn:aws:s3:::prod-registry-k8s-io-us-west-2/*",
+]
