@@ -48,6 +48,15 @@ module "eks" {
     }
     coredns    = {}
     kube-proxy = {}
+
+    # Without it, nothing can create an EBS volume: every PersistentVolumeClaim
+    # (Prometheus, Grafana) stays Pending. The in-tree gp2 provisioner is gone.
+    aws-ebs-csi-driver = {
+      pod_identity_association = [{
+        role_arn        = aws_iam_role.ebs_csi.arn
+        service_account = "ebs-csi-controller-sa"
+      }]
+    }
   }
 
   eks_managed_node_groups = {
@@ -77,15 +86,50 @@ module "eks" {
 
       labels = {
         "node.kubernetes.io/lifecycle" = lower(var.node_capacity_type)
+        # The Karpenter chart pins its controller to nodes with this label, so
+        # it runs on this fixed group and never on nodes it launched itself.
+        # Without it, the controller is unschedulable and nothing scales.
+        "karpenter.sh/controller" = "true"
       }
     }
   }
 
   iam_role_permissions_boundary = var.permissions_boundary_arn
 
+  # Karpenter's EC2NodeClass finds the security group for the nodes it launches
+  # by this tag, as it finds subnets (tagged in modules/network). Untagged, the
+  # node class never becomes Ready and Karpenter silently launches nothing.
+  node_security_group_tags = {
+    "karpenter.sh/discovery" = "${var.name_prefix}-eks"
+  }
+
   tags = {
     Name = "${var.name_prefix}-eks"
   }
+}
+
+# The EBS CSI controller's identity, through EKS Pod Identity rather than IRSA:
+# no OIDC trust policy to maintain, and the association is an EKS resource.
+data "aws_iam_policy_document" "ebs_csi_assume" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole", "sts:TagSession"]
+    principals {
+      type        = "Service"
+      identifiers = ["pods.eks.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "ebs_csi" {
+  name                 = "${var.name_prefix}-ebs-csi"
+  assume_role_policy   = data.aws_iam_policy_document.ebs_csi_assume.json
+  permissions_boundary = var.permissions_boundary_arn
+}
+
+resource "aws_iam_role_policy_attachment" "ebs_csi" {
+  role       = aws_iam_role.ebs_csi.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
 }
 
 # Published for the identity and gitops layers, which are separate roots and

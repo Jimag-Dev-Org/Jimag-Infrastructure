@@ -1103,3 +1103,129 @@ role. The network layer creates that log group but never published its ARN.
 Every parameter a layer reads must be written by an earlier one, and nothing
 checked that. A one-line loop over each layer's `aws_ssm_parameter` names
 against the account found this was the only gap.
+
+## Bringing up the cluster (December 2026)
+
+Terraform finished; then the cluster had to actually work. The diagnosis
+commands for every entry below are collected in
+[runbooks/troubleshooting.md](runbooks/troubleshooting.md).
+
+### ArgoCD's image pull: 403 from S3
+
+ArgoCD's pre-install hook timed out after 15 minutes. `describe pod` showed
+`ImagePullBackOff` with `403 Forbidden` from
+`s3.us-east-1.amazonaws.com/quayio-production-s3`. quay.io serves image layers
+from S3 in us-east-1, the same region as the VPC, so the pull went through the
+S3 gateway endpoint, whose policy only allows this account's buckets (an
+exfiltration control). The dev tfvars comment had predicted it: "if it blocks
+a registry, dev finds out before prod does."
+
+**Fix:** approved exceptions in `s3_endpoint_external_bucket_arns`:
+`quayio-production-s3`, `prod-registry-k8s-io-<region>` (registry.k8s.io) and,
+when Grafana hit the same thing, `docker-images-prod` (Docker Hub).
+
+### Helm and Terraform kept separate records
+
+After fixing the pull, `terraform apply` failed with `cannot re-use a name that
+is still in use`. The failed CI run had created the Helm release (Helm stores it
+as a Secret in the namespace) but Terraform never recorded it. Two tools, two
+sources of truth. `helm uninstall`, then apply.
+
+### The root Application was named "0"
+
+```
+unable to decode "": json: cannot unmarshal number into Go struct field ObjectMeta.metadata.name of type string
+```
+
+argocd-apps 2.x takes a map keyed by Application name; 1.x took a list. Given a
+list, the chart's `range $name, $app` used the index as the name. Proved with
+`helm template` both ways before changing the module.
+
+### ArgoCD rejected the whole first sync
+
+`NodePool`, `EC2NodeClass` and `ClusterIssuer` are defined by CRDs that the
+Karpenter and cert-manager Applications install in an earlier wave of the
+same sync. ArgoCD validates every resource up front, so three unknown kinds
+invalidated everything, and none of the child Applications were created. Fixed
+with `SkipDryRunOnMissingResource=true` (as the ClusterSecretStores already
+had), a later wave for the issuer, and a retry policy on the root app, because
+ArgoCD does not wait for a child app to be healthy before the next wave.
+
+### "Too many pods" with CPU at 36%
+
+A t3.medium holds 17 pods: each pod needs a VPC IP, and the instance type caps
+ENIs and IPs per ENI. The platform stack filled two nodes, including the slot
+Karpenter needed, so the component meant to add nodes couldn't run. Dev's
+system group went to three nodes. VPC CNI prefix delegation (110 pods per
+t3.medium) is the real fix; see known-gaps.
+
+The managed node group ignores `desired_size` changes (the EKS module sets
+`ignore_changes`), so raising the minimum in Terraform alone would be rejected
+by AWS. Scaled once with `aws eks update-nodegroup-config`, then made the
+tfvars match.
+
+### Storage: no driver, then no default
+
+Prometheus's volume claim stayed Pending. First, there was no EBS CSI driver,
+and the in-tree `gp2` provisioner no longer exists. The driver was added as an
+EKS add-on with a Pod Identity role. Then it crash-looped:
+
+```
+jimag-dev-eks-node is not authorized to perform: eks-auth:AssumeRoleForPodIdentity
+```
+
+The Pod Identity agent uses the node role to fetch pod credentials, and
+`eks-auth` is a separate service from `eks`, so `eks:*` in the platform
+boundary didn't cover it. Every Pod Identity association would have failed the
+same way. Finally, `no storage class is set`: EKS no longer marks `gp2` as
+default. GitOps now ships a default, encrypted `gp3` class, and Kubernetes
+assigns it to claims that were already waiting.
+
+### Grafana's secret that nothing created
+
+`secret "grafana-admin" not found`. The values pointed at an existing secret
+"populated by External Secrets", but no ExternalSecret existed. An External
+Secrets `Password` generator now creates it inside the cluster, so the
+credential is in no repository, no state file and no secret store.
+
+### Karpenter, five problems deep
+
+Each fix revealed the next one, because Karpenter only reports its next missing
+dependency:
+
+1. **Pending: node affinity.** The chart pins the controller to nodes labelled
+   `karpenter.sh/controller=true`. The system node group now carries it.
+2. **AssumeRoleWithWebIdentity denied.** The IAM role trusted
+   `kube-system:karpenter`; ArgoCD names the Helm release after the
+   Application, so the chart created `dev-karpenter`. Pinned
+   `serviceAccount.name`.
+3. **`karpenter version is not compatible with K8s version 1.33`.** GitOps
+   pinned 1.1.1; 1.33 needs 1.5 or later. Upgraded to 1.8.7 and granted
+   `ec2:DescribeCapacityReservations`, which 1.6+ calls by default.
+4. **`ignoring nodepool, not ready`, `SecurityGroupsReady=False`.** Subnets
+   carried `karpenter.sh/discovery`; the node security group didn't. Tagged via
+   the EKS module's `node_security_group_tags`.
+5. **`CreateInstanceProfile` denied by the boundary.** Karpenter 1.x creates
+   profiles under `instance-profile/karpenter/<region>/<cluster>/...`; the
+   platform boundary only allowed top-level `jimag-*` names.
+
+**Lesson:** a controller that is Running is not a controller that is working.
+Read its status conditions and its logs, not just its pod status.
+
+### What destroy would have missed
+
+Before the first teardown: Karpenter's instances, the ingress-nginx load
+balancer and the Prometheus EBS volume were all created by Kubernetes, not
+Terraform. The root Application has no finalizer, so deleting ArgoCD removes
+none of them, and the network destroy would fail on their ENIs while they kept
+billing. The teardown now removes them from inside the cluster first:
+[runbooks/dev-teardown.md](runbooks/dev-teardown.md).
+
+### The destroy workflow could never have run
+
+Reading the workflow before the first teardown: it runs in the GitHub
+Environment `destroy-dev`, which did not exist, and which the apply role's
+trust policy did not list. It would have failed at the AWS login with a
+generic `Not authorized to perform sts:AssumeRoleWithWebIdentity`. A path that
+has never been exercised should be read before it's needed. The apply role
+now trusts `environment:destroy-dev`, created with a required reviewer.
