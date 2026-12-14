@@ -1220,3 +1220,12 @@ Terraform. The root Application has no finalizer, so deleting ArgoCD removes
 none of them, and the network destroy would fail on their ENIs while they kept
 billing. The teardown now removes them from inside the cluster first:
 [runbooks/dev-teardown.md](runbooks/dev-teardown.md).
+
+### The destroy workflow could never have run
+
+Reading the workflow before the first teardown: it runs in the GitHub
+Environment `destroy-dev`, which did not exist, and which the apply role's
+trust policy did not list. It would have failed at the AWS login with a
+generic `Not authorized to perform sts:AssumeRoleWithWebIdentity`. A path that
+has never been exercised should be read before it's needed. The apply role
+now trusts `environment:destroy-dev`, created with a required reviewer.
