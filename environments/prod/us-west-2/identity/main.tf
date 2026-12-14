@@ -1,6 +1,8 @@
 # IRSA roles and cluster access entries. Depends on platform for the OIDC
 # provider and on data for the resource ARNs it scopes against.
 
+data "aws_caller_identity" "current" {}
+
 data "aws_ssm_parameter" "kms_key_arn" {
   name = "/${var.name_prefix}/kms/key-arn"
 }
@@ -57,9 +59,13 @@ module "identity" {
 
   enable_alb_controller = var.enable_alb_controller
 
-  # The apply role only. The plan role is reachable from a pull request, and
-  # cluster read access includes reading every Secret.
-  cluster_admin_principal_arns = [nonsensitive(data.aws_ssm_parameter.ci_apply_role_arn.value)]
+  # The apply role, plus named people (human_cluster_admin_users). Never the
+  # plan role: it is reachable from a pull request, and cluster read access
+  # includes reading every Secret.
+  cluster_admin_principal_arns = concat(
+    [nonsensitive(data.aws_ssm_parameter.ci_apply_role_arn.value)],
+    [for u in var.human_cluster_admin_users : "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/${u}"],
+  )
 }
 
 # Published so the GitOps repository can annotate ServiceAccounts without

@@ -27,3 +27,9 @@ variable "enable_alb_controller" {
   type        = bool
   default     = false
 }
+
+variable "human_cluster_admin_users" {
+  description = "IAM user names given cluster-admin, in addition to the CI apply role. The account ID is resolved at run time."
+  type        = list(string)
+  default     = []
+}
