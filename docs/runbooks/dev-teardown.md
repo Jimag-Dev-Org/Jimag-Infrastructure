@@ -30,6 +30,9 @@ $K -n argocd scale statefulset argo-cd-argocd-application-controller --replicas=
 $K delete nodepool --all
 $K get nodeclaims -w                         # wait until empty (~1-2 min)
 
+# Then its node class, so Karpenter deletes the instance profile it created
+$K delete ec2nodeclass --all
+
 # The load balancer
 $K get svc -A | grep LoadBalancer
 $K -n ingress-nginx delete svc dev-ingress-nginx-controller
@@ -39,6 +42,10 @@ $K delete pvc -A --all
 ```
 
 ## 3. Check AWS is clean
+
+The checks below must come back empty before you destroy. Afterwards, check
+the bill too: a failed destroy is quiet, and the cluster alone costs
+$0.10/hour, or $0.60/hour once its Kubernetes version leaves standard support.
 
 ```bash
 # No Karpenter instances
@@ -63,7 +70,16 @@ GitHub → Actions → **terraform destroy (dev)** → Run workflow, type `dev` 
 confirm. Layers go in reverse: gitops, identity, platform, data, network.
 Expect 20 to 30 minutes, most of it EKS and CloudFront.
 
+If the run fails, read the error before re-running. Each failure so far has
+been a permission the destroy path needed and the apply path never did.
+
 ## 5. After
+
+```bash
+aws eks list-clusters --region us-east-1                           # empty
+aws rds describe-db-instances --region us-east-1 --query 'DBInstances[].DBInstanceIdentifier'
+aws ec2 describe-nat-gateways --region us-east-1 --filter Name=state,Values=available --query 'NatGateways[].NatGatewayId'
+```
 
 - The KMS key enters a 7-day deletion window. The next apply creates a new one.
 - Rebuilding is a normal dev apply (dispatch **terraform** → `dev`, or merge

@@ -238,6 +238,23 @@ data "aws_iam_policy_document" "tf_apply_identity" {
     }
   }
 
+  # Karpenter creates an instance profile for its node role. Terraform cannot
+  # delete that role while it is still in the profile, so a teardown must be
+  # able to detach and remove profiles Karpenter left behind.
+  statement {
+    sid    = "CleanUpKarpenterInstanceProfiles"
+    effect = "Allow"
+    actions = [
+      "iam:GetInstanceProfile",
+      "iam:RemoveRoleFromInstanceProfile",
+      "iam:DeleteInstanceProfile",
+    ]
+    resources = [
+      "arn:aws:iam::${local.account_id}:instance-profile/karpenter/*",
+      "arn:aws:iam::${local.account_id}:instance-profile/${local.prefix}-*",
+    ]
+  }
+
   # Everything else IAM-related is confined to this platform's own name prefix,
   # so CI cannot touch a role or policy it did not create.
   statement {
@@ -272,6 +289,10 @@ data "aws_iam_policy_document" "tf_apply_identity" {
       "iam:CreateOpenIDConnectProvider",
       "iam:GetOpenIDConnectProvider",
       "iam:TagOpenIDConnectProvider",
+      "iam:UntagOpenIDConnectProvider",
+      # Delete what it creates: each cluster's provider goes with the cluster.
+      "iam:DeleteOpenIDConnectProvider",
+      "iam:UpdateOpenIDConnectProviderThumbprint",
     ]
     resources = [
       "arn:aws:iam::${local.account_id}:role/${local.prefix}-*",
