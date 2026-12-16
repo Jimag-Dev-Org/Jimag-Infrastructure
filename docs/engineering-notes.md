@@ -1261,3 +1261,13 @@ its own profile.
   result, and the bill, every time.
 - Pin a Kubernetes version inside standard support and track its end date.
   `aws eks describe-cluster-versions` lists them.
+
+### After the teardown, every pull request failed its plan
+
+The PR plan job skipped layers that "have no state yet", checked by whether
+the state file exists. A destroy empties the state but leaves the file, so
+with dev down the job planned every layer, and each failed reading SSM
+parameters the layer below no longer published. The check now counts
+resources in the state instead. The general point: "never created" and
+"destroyed" look the same to a human but not to a check that tests for a
+file's existence.

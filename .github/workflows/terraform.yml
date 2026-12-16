@@ -105,14 +105,17 @@ jobs:
 
       # A layer reads the previous layer's SSM parameters, so it cannot be
       # planned before that layer exists. Rather than fail with a confusing
-      # "parameter not found", skip layers with no state yet and say so.
+      # "parameter not found", skip layers that are not deployed and say so.
+      # "Not deployed" means no resources in state, not no state file: a
+      # destroy leaves an empty state file behind.
       - name: Plan each applied layer
         run: |
           set -o pipefail
           for layer in network data platform identity gitops; do
             key="environments/dev/us-east-1/$layer/terraform.tfstate"
-            if ! aws s3api head-object --bucket "$STATE_BUCKET" --key "$key" >/dev/null 2>&1; then
-              echo "::notice::$layer has no state yet — skipping plan (apply it first)"
+            count=$(aws s3 cp "s3://$STATE_BUCKET/$key" - 2>/dev/null | jq '.resources | length' 2>/dev/null || echo 0)
+            if [ "${count:-0}" -eq 0 ]; then
+              echo "::notice::$layer is not deployed — skipping plan (apply it first)"
               continue
             fi
             echo "::group::plan $layer"
