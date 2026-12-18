@@ -1229,3 +1229,45 @@ trust policy did not list. It would have failed at the AWS login with a
 generic `Not authorized to perform sts:AssumeRoleWithWebIdentity`. A path that
 has never been exercised should be read before it's needed. The apply role
 now trusts `environment:destroy-dev`, created with a required reviewer.
+
+### The teardown stopped halfway, and EKS billed at six times the rate
+
+The first destroy failed in the platform layer and nobody noticed: the
+billing alert two days later did. Two of our own policies blocked the delete:
+
+- `DeleteOpenIDConnectProvider` was explicitly denied by `jimag-ci-guardrails`.
+  The guardrail was meant to protect the shared GitHub OIDC provider but
+  denied every OIDC provider, including the one each EKS cluster gets. The
+  apply role could also create EKS providers but never delete them.
+- `RemoveRoleFromInstanceProfile`: Karpenter had created an instance profile
+  for its node role, Terraform can't delete a role that is still in one, and
+  the apply role had no grant for it.
+
+Data and network were never reached, so RDS and the NAT gateway kept running.
+The bigger cost was elsewhere. Of $42 for the month, $33 was EKS, almost all
+of it `AmazonEKS-Hours:extendedSupport`: Kubernetes 1.33 left standard support
+on 2026-07-28, so the cluster cost $0.60/hour instead of $0.10.
+
+**Fixes:** the guardrail now names only the GitHub provider's ARN; the apply
+role can delete what it creates (EKS OIDC providers) and clean up Karpenter's
+instance profiles; the teardown deletes the EC2NodeClass so Karpenter removes
+its own profile.
+
+**Lessons:**
+- The identity that creates a resource must be able to delete it. A guardrail
+  protects a specific shared thing by ARN; written as `*`, it blocks the
+  lifecycle it was meant to protect.
+- The destroy path is code that runs rarely, so it breaks quietly. Check its
+  result, and the bill, every time.
+- Pin a Kubernetes version inside standard support and track its end date.
+  `aws eks describe-cluster-versions` lists them.
+
+### After the teardown, every pull request failed its plan
+
+The PR plan job skipped layers that "have no state yet", checked by whether
+the state file exists. A destroy empties the state but leaves the file, so
+with dev down the job planned every layer, and each failed reading SSM
+parameters the layer below no longer published. The check now counts
+resources in the state instead. The general point: "never created" and
+"destroyed" look the same to a human but not to a check that tests for a
+file's existence.

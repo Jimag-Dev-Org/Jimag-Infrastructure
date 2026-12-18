@@ -45,17 +45,22 @@ data "aws_iam_policy_document" "ci_guardrails" {
     resources = ["*"]
   }
 
-  # The OIDC provider is shared by every repository. CI must not be able to
-  # delete it or repoint its thumbprint.
+  # The GitHub OIDC provider is shared by every repository. CI must not be able
+  # to delete it or repoint its thumbprint.
+  #
+  # Scoped to that one ARN. It once denied every OIDC provider, which included
+  # each EKS cluster's own provider: Terraform creates that with the cluster
+  # and must delete it with the cluster, so the first dev teardown stopped
+  # halfway and left the data and network layers running.
   statement {
-    sid    = "DenyOidcProviderTampering"
+    sid    = "DenyGitHubOidcProviderTampering"
     effect = "Deny"
     actions = [
       "iam:DeleteOpenIDConnectProvider",
       "iam:UpdateOpenIDConnectProviderThumbprint",
       "iam:RemoveClientIDFromOpenIDConnectProvider",
     ]
-    resources = ["*"]
+    resources = [local.github_oidc_arn]
   }
 
   # CI must not be able to widen its own trust policy or permissions. These
