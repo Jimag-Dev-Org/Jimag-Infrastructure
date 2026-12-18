@@ -13,6 +13,15 @@ Left in place, they keep billing, and they hold network interfaces in the VPC,
 so the network layer's destroy fails. Remove them from inside the cluster
 first, while the controllers that own them are still running.
 
+## 0. Switch off auto-apply
+
+```bash
+gh variable set DEV_ENABLED --body false
+```
+
+Without this, the next merge to main recreates dev. To bring dev back, run
+Actions → terraform → dev by hand, then `gh variable set DEV_ENABLED --body true`.
+
 ## 1. Merge first
 
 Every merge to `main` applies dev. Merge anything pending **before** the
