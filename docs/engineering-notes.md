@@ -1271,3 +1271,20 @@ parameters the layer below no longer published. The check now counts
 resources in the state instead. The general point: "never created" and
 "destroyed" look the same to a human but not to a check that tests for a
 file's existence.
+
+### Merging a PR rebuilt the environment we had just torn down
+
+Dev applies on every push to main, and its GitHub Environment had no required
+reviewer. The first merge after a teardown started recreating dev; we
+cancelled it partway through the data layer. The cancel killed Terraform
+before it wrote state, so the RDS instance, bucket, security group and
+CloudFront policies existed in AWS but in no state file, and the data state
+stayed locked. They were removed by hand, the lock released with
+`terraform force-unlock`, and network destroyed by the workflow.
+
+**Fix:** a push applies dev only while the repository variable `DEV_ENABLED`
+is `true`; unset counts as off. A manual run always applies.
+
+**Lessons:** auto-apply needs an off switch for an environment that is
+sometimes down. Cancelling a Terraform apply is not free: anything created
+but not yet saved becomes an orphan only an inventory will find.

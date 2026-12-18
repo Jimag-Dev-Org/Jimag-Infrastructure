@@ -131,7 +131,16 @@ jobs:
     name: apply (Environment-gated)
     # Only main is applied, and main only accepts commits that passed check on
     # their pull request. A manual run from any other branch is skipped.
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    #
+    # A push applies dev only while the repository variable DEV_ENABLED is
+    # "true". With dev torn down, set it to "false" so merging a PR does not
+    # quietly rebuild the environment. A manual run always applies: choosing
+    # it is the decision to bring an environment up.
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && vars.DEV_ENABLED == 'true')
+      )
     runs-on: ubuntu-latest
     # The OIDC subject becomes repo:<org>/<repo>:environment:<name>, which is
     # what the apply role trusts. A required reviewer on the Environment
